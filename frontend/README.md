@@ -73,3 +73,28 @@ The frontend consumes the backend REST API (see [../backend/README.md](../backen
 - [ ] Infinite scroll pagination
 - [ ] Video page: player, details, subtitles, comments
 - [ ] Works on latest Firefox & Chrome, clean console
+
+## Getting started
+
+Stack: React 19 + Vite + TypeScript + Tailwind CSS 4, react-router, react-i18next, TanStack Query.
+
+```bash
+cp .env.example .env     # git-ignored
+npm install
+npm run dev              # http://localhost:5173, /api is proxied to VITE_API_PROXY_TARGET
+npm run gen:api          # regenerate src/api/schema.d.ts from ../openapi.yaml
+npm run build && npm run lint
+docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
+```
+
+### Auth contract with the backend
+- Login/register return `access_token`, stored client-side and sent as `Authorization: Bearer`.
+- Omniauth: the browser navigates to `/api/auth/oauth/{provider}`; the backend must finish by redirecting to
+  `/auth/callback#access_token=<token>` (fragment, so it never reaches server logs).
+
+### Running without the backend (mock mode)
+```bash
+npm run dev:mock     # or set VITE_USE_MOCKS=true in .env
+```
+Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`). Log in with
+`demo` / `Password1` (also `alice`, `bob`). Data resets on page reload. Dev only — never enabled in production builds unless the flag is set.
