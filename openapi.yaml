@@ -16,6 +16,28 @@ info:
     - Authenticated users only, except the front page (`GET /movies` without filters) and the auth routes.
     - A user can read any profile but only update their own (otherwise **403**). Email is only returned to the profile owner.
     - Any route/method not described here must be rejected with the appropriate HTTP code (404 / 405).
+
+    ## Authentication
+
+    Two mechanisms, accepted on every protected route:
+
+    | Who | Mechanism | How it is obtained |
+    |---|---|---|
+    | The Hypertube web app (browser) | `cookieAuth` — server-side session in an **HttpOnly** cookie | `POST /auth/login`, `POST /auth/register`, Omniauth callback |
+    | Third-party API clients (subject III.4) | `bearerAuth` — OAuth2 access token | `POST /oauth/token` (client credentials) |
+
+    The browser never sees a token: the session cookie is `HttpOnly; Secure; SameSite=Lax; Path=/`, so
+    JavaScript (and therefore XSS) cannot read it, and `<video>` / `<track>` elements are authenticated
+    automatically. `Lax` (not `Strict`) is required so the cookie is sent on the top-level redirect back
+    from an OAuth provider.
+
+    ### CSRF protection (double-submit cookie)
+
+    Whenever the server sets the session cookie it also sets a **readable** `csrf_token` cookie
+    (`Secure; SameSite=Lax; Path=/`, not HttpOnly). For requests authenticated **by the session cookie**, every
+    unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) must send the same value in the `X-CSRF-Token` header;
+    a missing or mismatching header is rejected with **403** (`code: csrf_failed`).
+    Not required for bearer-authenticated calls nor for the unauthenticated `/auth/*` endpoints.
 servers:
   - url: http://localhost:3000
     description: Local development
@@ -33,6 +55,7 @@ tags:
   - name: "Extra: Misc"
 
 security:
+  - cookieAuth: []
   - bearerAuth: []
 
 paths:
@@ -156,6 +179,7 @@ paths:
       operationId: listMovies
       security:
         - {}
+        - cookieAuth: []
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/Page"
@@ -414,7 +438,9 @@ paths:
     post:
       tags: ["Extra: Auth"]
       summary: Register a new user
-      description: Password is stored hashed (never in plain text). Email and username must be unique.
+      description: |
+        Password is stored hashed (never in plain text). Email and username must be unique.
+        On success the user is logged in: the session and CSRF cookies are set.
       operationId: register
       security: []
       requestBody:
@@ -425,7 +451,10 @@ paths:
               $ref: "#/components/schemas/RegisterRequest"
       responses:
         "201":
-          description: User created
+          description: User created and logged in
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SessionCookies"
           content:
             application/json:
               schema:
@@ -441,6 +470,7 @@ paths:
     post:
       tags: ["Extra: Auth"]
       summary: Log in with username and password
+      description: Starts a new session (a fresh session id is issued on every login — no session fixation).
       operationId: login
       security: []
       requestBody:
@@ -452,10 +482,13 @@ paths:
       responses:
         "200":
           description: Authenticated
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SessionCookies"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthResponse"
+                $ref: "#/components/schemas/User"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -467,11 +500,19 @@ paths:
     post:
       tags: ["Extra: Auth"]
       summary: Log out
-      description: Invalidates the current token/session. Callable from any page with one click.
+      description: |
+        Destroys the server-side session and expires the session and CSRF cookies.
+        Callable from any page with one click. Idempotent: answers 204 even without a valid session.
       operationId: logout
+      security: []
       responses:
         "204":
           description: Logged out
+          headers:
+            Set-Cookie:
+              description: Expires `hypertube_session` and `csrf_token` (`Max-Age=0`).
+              schema:
+                type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -560,8 +601,9 @@ paths:
       tags: ["Extra: Auth"]
       summary: Omniauth callback
       description: |
-        Provider redirects here with `code` and `state`. The server exchanges the code, creates the user
-        on first login, then redirects to the frontend with a session/token.
+        Provider redirects here with `code` and `state`. The server checks `state`, exchanges the code,
+        creates the user on first login, sets the session and CSRF cookies, then redirects to the frontend
+        root (`/`). On failure it redirects to `/login?error=oauth` instead. No token ever appears in a URL.
       operationId: oauthCallback
       security: []
       parameters:
@@ -578,11 +620,13 @@ paths:
             type: string
       responses:
         "302":
-          description: Redirect to the frontend
+          description: Redirect to the frontend (`/` on success, `/login?error=oauth` on failure)
           headers:
             Location:
               schema:
                 type: string
+            Set-Cookie:
+              $ref: "#/components/headers/SessionCookies"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -725,6 +769,7 @@ paths:
         Starts the torrent download in the background if the file is not already stored, and streams the
         video as soon as enough data is buffered. Supports HTTP range requests. Non-browser-native
         formats (e.g. mkv) are converted on the fly to a browser-readable format.
+        Authenticated by the session cookie, so it can be used directly as `<video src>`.
       operationId: streamMovie
       parameters:
         - name: Range
@@ -848,13 +893,28 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Access token from `POST /oauth/token` (clients) or `POST /auth/login` / Omniauth (users).
+      description: Access token from `POST /oauth/token`, for third-party API clients.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: hypertube_session
+      description: |
+        Opaque server-side session id, set by login / register / Omniauth.
+        `HttpOnly; Secure; SameSite=Lax; Path=/`. Unsafe methods also require the `X-CSRF-Token` header.
     oauth2ClientCredentials:
       type: oauth2
       flows:
         clientCredentials:
           tokenUrl: /oauth/token
           scopes: {}
+
+  headers:
+    SessionCookies:
+      description: |
+        Two cookies: `hypertube_session=<id>; HttpOnly; Secure; SameSite=Lax; Path=/` and
+        `csrf_token=<random>; Secure; SameSite=Lax; Path=/` (readable by JS, echoed in `X-CSRF-Token`).
+      schema:
+        type: string
 
   parameters:
     UserId:
@@ -1037,20 +1097,6 @@ components:
         password:
           type: string
           format: password
-    AuthResponse:
-      type: object
-      required: [access_token, token_type, expires_in, user]
-      properties:
-        access_token:
-          type: string
-        token_type:
-          type: string
-          example: Bearer
-        expires_in:
-          type: integer
-        user:
-          $ref: "#/components/schemas/User"
-
     # ---- Movies ----
     MovieSummary:
       type: object
@@ -1256,7 +1302,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     Forbidden:
-      description: Authenticated but not allowed (e.g. modifying someone else's resource)
+      description: Authenticated but not allowed (e.g. modifying someone else's resource, or a missing / invalid CSRF token)
       content:
         application/json:
           schema:
