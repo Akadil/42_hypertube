@@ -3,11 +3,14 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { GuestOnly, RequireAuth } from './components/RouteGuards'
 import ForgotPassword from './pages/ForgotPassword'
+import Library from './pages/Library'
 import Login from './pages/Login'
 import OAuthCallback from './pages/OAuthCallback'
 import Placeholder from './pages/Placeholder'
+import Profile from './pages/Profile'
 import Register from './pages/Register'
 import ResetPassword from './pages/ResetPassword'
+import UserProfile from './pages/UserProfile'
 
 function NotFound() {
   const { t } = useTranslation()
@@ -15,7 +18,6 @@ function NotFound() {
 }
 
 export default function App() {
-  const { t } = useTranslation()
   return (
     <BrowserRouter>
       <Routes>
@@ -29,10 +31,10 @@ export default function App() {
           <Route path="/auth/callback" element={<OAuthCallback />} />
 
           <Route element={<RequireAuth />}>
-            <Route path="/" element={<Placeholder title={t('nav.library')} />} />
+            <Route path="/" element={<Library />} />
             <Route path="/movies/:id" element={<Placeholder title="Movie" />} />
-            <Route path="/profile" element={<Placeholder title={t('nav.profile')} />} />
-            <Route path="/users/:id" element={<Placeholder title="User" />} />
+            <Route path="/profile" element={<Profile />} />
+            <Route path="/users/:id" element={<UserProfile />} />
           </Route>
 
           <Route path="*" element={<NotFound />} />

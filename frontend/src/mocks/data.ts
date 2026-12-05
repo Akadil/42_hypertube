@@ -35,7 +35,14 @@ const TITLES = [
   'Spring', 'Glass Half', 'Agent 327',
 ]
 
-export const movies = TITLES.map((name, i): Schemas['Movie'] & { popularity: number } => ({
+// Extra generated titles so infinite scroll has several pages to load
+const CATALOGUE_SIZE = 120
+const ADJ = ['Silent', 'Crimson', 'Lost', 'Electric', 'Hidden', 'Golden', 'Midnight', 'Frozen', 'Broken', 'Distant', 'Wild', 'Iron']
+const NOUN = ['River', 'Empire', 'Garden', 'Signal', 'Harbor', 'Mirror', 'Desert', 'Orchestra', 'Lantern', 'Voyage']
+const generated = ADJ.flatMap((a) => NOUN.map((n) => `The ${a} ${n}`))
+const ALL_TITLES = [...TITLES, ...generated].slice(0, CATALOGUE_SIZE)
+
+export const movies = ALL_TITLES.map((name, i): Schemas['Movie'] & { popularity: number } => ({
   id: `m${i + 1}`,
   name,
   year: 1920 + ((i * 7) % 95),
@@ -52,7 +59,7 @@ export const movies = TITLES.map((name, i): Schemas['Movie'] & { popularity: num
   subtitles: [{ lang: 'en', url: `/movies/m${i + 1}/subtitles/en` }],
   comments_count: 0,
   watched: false,
-  popularity: 1000 - i * 17,
+  popularity: 10_000 - i * 17,
 }))
 
 export const comments: MockComment[] = [

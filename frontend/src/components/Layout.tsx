@@ -1,11 +1,24 @@
 import { useTranslation } from 'react-i18next'
 import { Link, Outlet } from 'react-router-dom'
+import { usersApi } from '../api/endpoints'
 import { useAuth } from '../auth/context'
 import { LANGUAGES, setLanguage } from '../i18n'
 
 function Header() {
   const { t, i18n } = useTranslation()
-  const { user, logout } = useAuth()
+  const { user, logout, setUser } = useAuth()
+
+  function onLanguage(lang: string) {
+    setLanguage(lang)
+    if (user && lang !== user.language) {
+      usersApi
+        .update(user.id, { language: lang })
+        .then(setUser)
+        .catch(() => {
+          /* the UI language still changes locally */
+        })
+    }
+  }
 
   return (
     <header className="border-b border-zinc-800 bg-zinc-900">
@@ -17,7 +30,7 @@ function Header() {
           <select
             aria-label={t('common.language')}
             value={i18n.language}
-            onChange={(e) => setLanguage(e.target.value)}
+            onChange={(e) => onLanguage(e.target.value)}
             className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
           >
             {Object.entries(LANGUAGES).map(([code, name]) => (

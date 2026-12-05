@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { authApi, usersApi, type User } from '../api/endpoints'
 import { setUnauthorizedHandler, tokenStore } from '../api/client'
+import { setLanguage } from '../i18n'
 import { AuthContext } from './context'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -59,6 +60,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     clearSession()
   }, [clearSession])
+
+  // The user's saved language preference applies as soon as they are known
+  const preferredLang = user?.language
+  useEffect(() => {
+    if (preferredLang) setLanguage(preferredLang)
+  }, [preferredLang])
 
   const value = useMemo(
     () => ({ user, loading, login, loginWithToken, logout, setUser }),

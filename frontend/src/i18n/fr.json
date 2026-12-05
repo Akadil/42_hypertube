@@ -1,7 +1,20 @@
 {
-  "nav": { "library": "Bibliothèque", "profile": "Mon profil", "login": "Connexion", "register": "Inscription", "logout": "Déconnexion" },
-  "footer": { "rights": "Hypertube — contenu légalement distribuable uniquement." },
-  "common": { "loading": "Chargement…", "submit": "Envoyer", "language": "Langue", "or": "ou" },
+  "nav": {
+    "library": "Bibliothèque",
+    "profile": "Mon profil",
+    "login": "Connexion",
+    "register": "Inscription",
+    "logout": "Déconnexion"
+  },
+  "footer": {
+    "rights": "Hypertube — contenu légalement distribuable uniquement."
+  },
+  "common": {
+    "loading": "Chargement…",
+    "submit": "Envoyer",
+    "language": "Langue",
+    "or": "ou"
+  },
   "auth": {
     "loginTitle": "Connexion",
     "registerTitle": "Créer un compte",
@@ -31,6 +44,59 @@
     "password": "8 caractères minimum, avec majuscule, minuscule et chiffre.",
     "tooLong": "Trop long."
   },
-  "errors": { "generic": "Une erreur est survenue. Veuillez réessayer.", "notFound": "Page introuvable." },
-  "placeholder": { "soon": "Bientôt disponible." }
+  "errors": {
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "notFound": "Page introuvable."
+  },
+  "placeholder": {
+    "soon": "Bientôt disponible."
+  },
+  "library": {
+    "title": "Bibliothèque",
+    "search": "Rechercher un film…",
+    "sort": "Trier par",
+    "order": "Ordre",
+    "asc": "Croissant",
+    "desc": "Décroissant",
+    "genre": "Genre",
+    "allGenres": "Tous les genres",
+    "yearFrom": "Année min",
+    "yearTo": "Année max",
+    "ratingMin": "Note min",
+    "reset": "Réinitialiser",
+    "empty": "Aucun film trouvé.",
+    "error": "Impossible de charger les films.",
+    "retry": "Réessayer",
+    "watched": "Vu",
+    "unwatched": "Pas encore vu",
+    "noCover": "Pas de jaquette",
+    "loadingMore": "Chargement…",
+    "end": "Vous êtes arrivé à la fin.",
+    "sortOptions": {
+      "name": "Nom",
+      "popularity": "Popularité",
+      "rating": "Note",
+      "year": "Année",
+      "genre": "Genre"
+    }
+  },
+  "profile": {
+    "title": "Mon profil",
+    "publicTitle": "Profil",
+    "info": "Informations",
+    "save": "Enregistrer",
+    "saved": "Profil mis à jour.",
+    "newPassword": "Nouveau mot de passe (vide = inchangé)",
+    "language": "Langue préférée",
+    "picture": "Photo de profil",
+    "choosePicture": "Choisir une image",
+    "removePicture": "Supprimer la photo",
+    "pictureHelp": "PNG, JPEG ou WebP, 2 Mo max.",
+    "pictureType": "Seules les images PNG, JPEG ou WebP sont autorisées.",
+    "pictureSize": "L'image doit faire 2 Mo maximum.",
+    "pictureFailed": "Impossible d'envoyer l'image.",
+    "private": "Votre email n'est visible que par vous.",
+    "notFound": "Utilisateur introuvable.",
+    "memberName": "{{first}} {{last}}"
+  }
 }

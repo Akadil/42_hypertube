@@ -1,4 +1,7 @@
-import { http, HttpResponse, type StrictRequest } from 'msw'
+import { delay, http, HttpResponse, type StrictRequest } from 'msw'
+
+/** Simulated network latency for the movie list, so loading states are visible. */
+const MOVIES_DELAY_MS = 500
 import { comments, movies, users, watched, type MockUser } from './data'
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
@@ -89,13 +92,36 @@ export const handlers = [
     return HttpResponse.json(publicUser(me, true))
   }),
 
+  http.put(url('/users/:id/picture'), async ({ request, params }) => {
+    const me = authUser(request)
+    if (!me) return err(401, 'unauthorized', 'Unauthorized')
+    if (me.id !== Number(params.id)) return err(403, 'forbidden', 'You can only edit your own profile')
+    const file = (await request.formData()).get('file')
+    if (!(file instanceof File)) return err(400, 'bad_request', 'Missing file')
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return err(415, 'unsupported_media_type', 'Unsupported image type')
+    if (file.size > 2 * 1024 * 1024) return err(413, 'payload_too_large', 'File too large')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let bin = ''
+    for (const b of bytes) bin += String.fromCharCode(b)
+    me.picture_url = `data:${file.type};base64,${btoa(bin)}`
+    return HttpResponse.json({ picture_url: me.picture_url })
+  }),
+  http.delete(url('/users/:id/picture'), ({ request, params }) => {
+    const me = authUser(request)
+    if (!me) return err(401, 'unauthorized', 'Unauthorized')
+    if (me.id !== Number(params.id)) return err(403, 'forbidden', 'You can only edit your own profile')
+    me.picture_url = null
+    return new HttpResponse(null, { status: 204 })
+  }),
+
   // ---------- movies ----------
   http.get(url('/movies/genres'), ({ request }) =>
     authUser(request)
       ? HttpResponse.json([...new Set(movies.flatMap((m) => m.genres ?? []))].sort())
       : err(401, 'unauthorized', 'Unauthorized'),
   ),
-  http.get(url('/movies'), ({ request }) => {
+  http.get(url('/movies'), async ({ request }) => {
+    await delay(MOVIES_DELAY_MS)
     const me = authUser(request)
     const q = new URL(request.url).searchParams
     const search = q.get('query')?.toLowerCase()

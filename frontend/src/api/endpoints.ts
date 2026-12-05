@@ -5,6 +5,26 @@ export type RegisterRequest = Schemas['RegisterRequest']
 export type UserUpdate = Schemas['UserUpdate']
 export type AuthResponse = Schemas['AuthResponse']
 
+export type MovieSummary = Schemas['MovieSummary']
+export type MoviePage = Schemas['MoviePage']
+export type MovieSort = 'name' | 'popularity' | 'rating' | 'year' | 'genre'
+
+export interface MovieQuery {
+  query?: string
+  sort?: MovieSort
+  order?: 'asc' | 'desc'
+  genre?: string
+  year_from?: number
+  year_to?: number
+  rating_min?: number
+}
+
+export const moviesApi = {
+  list: (q: MovieQuery, page: number, signal?: AbortSignal) =>
+    request<MoviePage>('/movies', { query: { ...q, page, limit: 20 }, signal }),
+  genres: () => request<string[]>('/movies/genres'),
+}
+
 export const authApi = {
   register: (data: RegisterRequest) =>
     request<User>('/auth/register', { method: 'POST', body: data, skipAuthHandling: true }),
@@ -26,6 +46,7 @@ export const usersApi = {
     form.append('file', file)
     return request<{ picture_url?: string }>(`/users/${id}/picture`, { method: 'PUT', body: form })
   },
+  deletePicture: (id: number) => request<void>(`/users/${id}/picture`, { method: 'DELETE' }),
 }
 
 /** Full URL to start an Omniauth flow (browser navigation, not fetch). */
