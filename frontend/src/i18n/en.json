@@ -35,7 +35,8 @@
     "sendLink": "Send reset link",
     "continueWith": "Continue with {{provider}}",
     "oauthFailed": "Sign-in with the provider failed. Please try again.",
-    "invalidCredentials": "Invalid username or password."
+    "invalidCredentials": "Invalid username or password.",
+    "tooManyAttempts": "Too many attempts. Please wait a moment and try again."
   },
   "validation": {
     "required": "This field is required.",

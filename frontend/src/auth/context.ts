@@ -1,14 +1,16 @@
 import { createContext, useContext } from 'react'
-import type { User } from '../api/endpoints'
+import type { LoginRequest, RegisterRequest, User } from '../api/endpoints'
 
 export interface AuthState {
+  /** The logged-in user, or null when there is no session. */
   user: User | null
-  /** true while the stored token is being checked on first load */
+  /** true until the initial session check has answered */
   loading: boolean
-  login: (username: string, password: string) => Promise<void>
-  /** Used by the Omniauth callback page after receiving a token. */
-  loginWithToken: (token: string) => Promise<void>
+  login: (data: LoginRequest) => Promise<void>
+  /** Creates the account; the server logs the new user in. */
+  register: (data: RegisterRequest) => Promise<void>
   logout: () => Promise<void>
+  /** Replace the cached user after a profile update. */
   setUser: (user: User) => void
 }
 

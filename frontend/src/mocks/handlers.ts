@@ -1,10 +1,11 @@
 import { delay, http, HttpResponse, type StrictRequest } from 'msw'
+import { API_BASE_URL as BASE, CSRF_COOKIE, CSRF_HEADER } from '../api/config'
+import { readCookie } from '../lib/cookies'
+import { comments, movies, users, watched, type MockUser } from './data'
 
 /** Simulated network latency for the movie list, so loading states are visible. */
 const MOVIES_DELAY_MS = 500
-import { comments, movies, users, watched, type MockUser } from './data'
 
-const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
 const url = (p: string) => `${BASE}${p}`
 const err = (status: number, code: string, message: string, extra?: object) =>
   HttpResponse.json({ code, message, ...extra }, { status })
@@ -14,10 +15,42 @@ const publicUser = (u: MockUser, includePrivate: boolean) => {
   return includePrivate ? { ...rest, email, language } : rest
 }
 
-/** Mock tokens look like `mock-<userId>`. */
+/*
+ * Session emulation
+ * -----------------
+ * The real backend sets `hypertube_session` as an HttpOnly cookie. A mock running in the
+ * page cannot create HttpOnly cookies, so here it is a normal cookie — this is the ONLY
+ * behavioural difference, and it exists in mock mode only. The CSRF rule is enforced
+ * exactly as the real backend must enforce it.
+ */
+const SESSION_COOKIE = 'hypertube_session'
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+function randomHex(bytes = 16): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function setCookie(name: string, value: string, maxAgeSeconds: number) {
+  document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}`
+}
+
+/** Fresh session id + CSRF token on every login (no session fixation). */
+function startSession(u: MockUser) {
+  setCookie(SESSION_COOKIE, `mock.${u.id}.${randomHex()}`, 60 * 60 * 24)
+  setCookie(CSRF_COOKIE, randomHex(), 60 * 60 * 24)
+}
+
+function endSession() {
+  setCookie(SESSION_COOKIE, '', 0)
+  setCookie(CSRF_COOKIE, '', 0)
+}
+
+/** Resolves the caller from a bearer token (API clients) or the session cookie (browser). */
 function authUser(req: StrictRequest<unknown>): MockUser | null {
-  const m = /^Bearer mock-(\d+)$/.exec(req.headers.get('Authorization') ?? '')
-  return (m && users.find((u) => u.id === Number(m[1]))) || null
+  const bearer = /^Bearer mock-(\d+)$/.exec(req.headers.get('Authorization') ?? '')
+  const session = /^mock\.(\d+)\.[0-9a-f]+$/.exec(readCookie(SESSION_COOKIE) ?? '')
+  const id = bearer?.[1] ?? session?.[1]
+  return (id && users.find((u) => u.id === Number(id))) || null
 }
 
 const withMeta = (id: string, userId: number | undefined) => {
@@ -37,6 +70,18 @@ const page = <T,>(items: T[], q: URLSearchParams) => {
 }
 
 export const handlers = [
+  // ---------- CSRF (runs first; returning nothing falls through to the real handler) ----------
+  http.all(url('/*'), ({ request }) => {
+    if (!UNSAFE_METHODS.has(request.method)) return
+    const path = new URL(request.url).pathname
+    if (path.startsWith(url('/auth/')) || path === url('/oauth/token')) return // unauthenticated endpoints
+    if (request.headers.has('Authorization')) return // bearer clients are not exposed to CSRF
+    if (!readCookie(SESSION_COOKIE)) return // no session: the route answers 401
+    if (request.headers.get(CSRF_HEADER) !== readCookie(CSRF_COOKIE)) {
+      return err(403, 'csrf_failed', 'Missing or invalid CSRF token')
+    }
+  }),
+
   // ---------- auth ----------
   http.post(url('/oauth/token'), () =>
     HttpResponse.json({ access_token: 'mock-1', token_type: 'Bearer', expires_in: 3600 }),
@@ -45,7 +90,8 @@ export const handlers = [
     const { username, password } = (await request.json()) as Record<string, string>
     const u = users.find((x) => x.username === username && x.password === password)
     if (!u) return err(401, 'invalid_credentials', 'Invalid username or password')
-    return HttpResponse.json({ access_token: `mock-${u.id}`, token_type: 'Bearer', expires_in: 3600, user: publicUser(u, true) })
+    startSession(u)
+    return HttpResponse.json(publicUser(u, true))
   }),
   http.post(url('/auth/register'), async ({ request }) => {
     const b = (await request.json()) as Record<string, string>
@@ -57,9 +103,13 @@ export const handlers = [
       first_name: b.first_name, last_name: b.last_name, picture_url: null, language: b.language ?? 'en',
     }
     users.push(u)
+    startSession(u) // registering logs the new user in
     return HttpResponse.json(publicUser(u, true), { status: 201 })
   }),
-  http.post(url('/auth/logout'), () => new HttpResponse(null, { status: 204 })),
+  http.post(url('/auth/logout'), () => {
+    endSession()
+    return new HttpResponse(null, { status: 204 })
+  }),
   http.post(url('/auth/password/forgot'), () => new HttpResponse(null, { status: 202 })),
   http.post(url('/auth/password/reset'), async ({ request }) => {
     const { token } = (await request.json()) as Record<string, string>

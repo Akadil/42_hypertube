@@ -35,7 +35,8 @@
     "sendLink": "Envoyer le lien",
     "continueWith": "Continuer avec {{provider}}",
     "oauthFailed": "La connexion via le fournisseur a échoué. Veuillez réessayer.",
-    "invalidCredentials": "Nom d'utilisateur ou mot de passe invalide."
+    "invalidCredentials": "Nom d'utilisateur ou mot de passe invalide.",
+    "tooManyAttempts": "Trop de tentatives. Patientez un instant puis réessayez."
   },
   "validation": {
     "required": "Ce champ est obligatoire.",

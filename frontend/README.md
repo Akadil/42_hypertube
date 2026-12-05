@@ -43,7 +43,8 @@ Client side of Hypertube: a responsive web app to register, browse/search legall
 - [ ] Escape / sanitize all user-generated content (XSS)
 - [ ] Validate every form and every file upload (type, size)
 - [ ] Protected routes redirect unauthenticated users to login
-- [ ] Tokens stored/handled safely; logout clears them
+- [x] No credential in JS-readable storage (HttpOnly session cookie + CSRF token)
+- [x] Logout destroys the session server-side and clears client state/cache
 - [ ] No credentials or API keys committed
 
 ## Suggested layout
@@ -88,13 +89,26 @@ docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
 ```
 
 ### Auth contract with the backend
-- Login/register return `access_token`, stored client-side and sent as `Authorization: Bearer`.
-- Omniauth: the browser navigates to `/api/auth/oauth/{provider}`; the backend must finish by redirecting to
-  `/auth/callback#access_token=<token>` (fragment, so it never reaches server logs).
+The browser never handles a credential. Full spec: *Authentication* section of [../openapi.yaml](../openapi.yaml).
+
+- **Session cookie:** login, register and the Omniauth callback set `hypertube_session`
+  (`HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`). JavaScript cannot read it, so XSS cannot steal it,
+  and `<video>` / `<track>` requests are authenticated automatically.
+- **CSRF (double-submit cookie):** the server also sets a readable `csrf_token` cookie; the API client
+  ([src/api/client.ts](src/api/client.ts)) copies it into `X-CSRF-Token` on POST / PUT / PATCH / DELETE.
+- **Session check:** on load the app calls `GET /users/me`; 401 means logged out. A 401 on any later call
+  clears the user and cached data, and the route guard sends them to `/login` (then back where they were).
+- **Omniauth:** full-page navigation to `/api/auth/oauth/{provider}`. The backend redirects to `/` with the
+  cookies set, or to `/login?error=oauth` on failure. No token ever appears in a URL.
+- **Same origin:** the frontend and API are served from one origin (Vite proxy in dev, nginx in prod), so
+  no CORS or cross-site cookies are involved.
+- **Third-party API clients** use `POST /oauth/token` + `Authorization: Bearer`; the web app does not.
 
 ### Running without the backend (mock mode)
 ```bash
 npm run dev:mock     # or set VITE_USE_MOCKS=true in .env
 ```
-Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`). Log in with
+Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`).
+The mock emulates the session with a *normal* cookie (a page script cannot create HttpOnly cookies) and enforces
+the same CSRF rule as the real backend. Omniauth buttons need the real backend (MSW does not intercept page navigations). Log in with
 `demo` / `Password1` (also `alice`, `bob`). Data resets on page reload. Dev only — never enabled in production builds unless the flag is set.

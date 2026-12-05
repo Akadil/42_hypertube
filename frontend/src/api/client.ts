@@ -1,33 +1,17 @@
+import { readCookie } from '../lib/cookies'
+import { API_BASE_URL, CSRF_COOKIE, CSRF_HEADER } from './config'
 import type { components } from './schema'
 
 export type Schemas = components['schemas']
 
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
-const TOKEN_KEY = 'hypertube.token'
-
-export const tokenStore = {
-  get(): string | null {
-    try {
-      return localStorage.getItem(TOKEN_KEY)
-    } catch {
-      return null
-    }
-  },
-  set(token: string) {
-    try {
-      localStorage.setItem(TOKEN_KEY, token)
-    } catch {
-      /* storage unavailable */
-    }
-  },
-  clear() {
-    try {
-      localStorage.removeItem(TOKEN_KEY)
-    } catch {
-      /* storage unavailable */
-    }
-  },
-}
+/*
+ * Authentication model
+ * --------------------
+ * The browser is authenticated by an HttpOnly session cookie set by the backend.
+ * This code never sees or stores a credential: the browser attaches the cookie itself,
+ * so an XSS bug cannot exfiltrate the session. Unsafe methods carry a CSRF token
+ * (double-submit cookie) so other sites cannot forge requests with that cookie.
+ */
 
 export class ApiError extends Error {
   readonly status: number
@@ -36,25 +20,31 @@ export class ApiError extends Error {
 
   constructor(status: number, body?: Partial<Schemas['ValidationError']>) {
     super(body?.message ?? `HTTP ${status}`)
+    this.name = 'ApiError'
     this.status = status
     this.code = body?.code
     this.fields = Object.fromEntries((body?.errors ?? []).map((e) => [e.field, e.message]))
   }
 }
 
-type Listener = () => void
-let onUnauthorized: Listener | null = null
-/** Registered by the auth provider: called when a request returns 401 with a token. */
-export function setUnauthorizedHandler(fn: Listener | null) {
+let onUnauthorized: (() => void) | null = null
+/** Registered by the auth provider: called when the session turns out to be missing or expired. */
+export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn
 }
 
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+const UNSAFE_METHODS: ReadonlySet<Method> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  method?: Method
   body?: unknown
   query?: Record<string, string | number | boolean | undefined | null>
   signal?: AbortSignal
-  /** Do not trigger the global 401 handler (e.g. for the login call itself). */
+  /**
+   * Do not treat a 401 as "session expired". For auth endpoints and the initial
+   * session probe, where 401 is an expected answer rather than a lost session.
+   */
   skipAuthHandling?: boolean
 }
 
@@ -66,30 +56,38 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     if (v !== undefined && v !== null && v !== '') params.set(k, String(v))
   }
   const qs = params.toString()
-  const url = `${BASE_URL}${path}${qs ? `?${qs}` : ''}`
+  const url = `${API_BASE_URL}${path}${qs ? `?${qs}` : ''}`
 
   const headers: Record<string, string> = { Accept: 'application/json' }
-  const token = tokenStore.get()
-  if (token) headers.Authorization = `Bearer ${token}`
+  if (UNSAFE_METHODS.has(method)) {
+    const csrf = readCookie(CSRF_COOKIE)
+    if (csrf) headers[CSRF_HEADER] = csrf
+  }
 
   let payload: BodyInit | undefined
   if (body instanceof FormData) {
-    payload = body
+    payload = body // the browser sets the multipart boundary
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
 
-  const res = await fetch(url, { method, headers, body: payload, signal })
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: payload,
+    signal,
+    credentials: 'same-origin', // send the session cookie; never to other origins
+  })
 
   if (!res.ok) {
     let errBody: Partial<Schemas['ValidationError']> | undefined
     try {
       errBody = await res.json()
     } catch {
-      /* non-JSON error */
+      /* non-JSON error body */
     }
-    if (res.status === 401 && token && !skipAuthHandling) onUnauthorized?.()
+    if (res.status === 401 && !skipAuthHandling) onUnauthorized?.()
     throw new ApiError(res.status, errBody)
   }
 

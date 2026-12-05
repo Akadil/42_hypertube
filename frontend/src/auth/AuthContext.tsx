@@ -1,65 +1,70 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { authApi, usersApi, type User } from '../api/endpoints'
-import { setUnauthorizedHandler, tokenStore } from '../api/client'
+import { setUnauthorizedHandler } from '../api/client'
+import { authApi, type LoginRequest, type RegisterRequest, type User } from '../api/endpoints'
 import { setLanguage } from '../i18n'
 import { AuthContext } from './context'
 
+/**
+ * Holds who is logged in. The credential itself is an HttpOnly cookie managed by the
+ * browser and the server; this provider only mirrors the resulting user object.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState<boolean>(() => tokenStore.get() !== null)
+  const [loading, setLoading] = useState(true)
 
-  const clearSession = useCallback(() => {
-    tokenStore.clear()
+  /** Forget everything tied to the previous user (state + cached server data). */
+  const resetClientState = useCallback(() => {
     setUser(null)
     queryClient.clear()
   }, [queryClient])
 
-  // Restore the session from a stored token
+  // On start, ask the server whether a session cookie is present and valid
   useEffect(() => {
-    if (!tokenStore.get()) return
-    let cancelled = false
-    usersApi
-      .me()
-      .then((u) => !cancelled && setUser(u))
-      .catch(() => !cancelled && clearSession())
-      .finally(() => !cancelled && setLoading(false))
-    return () => {
-      cancelled = true
-    }
-  }, [clearSession])
+    const controller = new AbortController()
+    authApi
+      .session(controller.signal)
+      .then(setUser)
+      .catch(() => {
+        /* 401 = not logged in; abort or network errors also leave the user logged out */
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [])
 
-  // Any 401 on an authenticated call ends the session
+  // A 401 on any protected call means the session expired or was revoked
   useEffect(() => {
-    setUnauthorizedHandler(clearSession)
+    setUnauthorizedHandler(resetClientState)
     return () => setUnauthorizedHandler(null)
-  }, [clearSession])
+  }, [resetClientState])
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await authApi.login({ username, password })
-    tokenStore.set(res.access_token)
-    setUser(res.user)
-  }, [])
+  const login = useCallback(
+    async (data: LoginRequest) => {
+      queryClient.clear() // never show data cached for a previous user
+      setUser(await authApi.login(data))
+    },
+    [queryClient],
+  )
 
-  const loginWithToken = useCallback(async (token: string) => {
-    tokenStore.set(token)
-    try {
-      setUser(await usersApi.me())
-    } catch (e) {
-      tokenStore.clear()
-      throw e
-    }
-  }, [])
+  const register = useCallback(
+    async (data: RegisterRequest) => {
+      queryClient.clear()
+      setUser(await authApi.register(data))
+    },
+    [queryClient],
+  )
 
   const logout = useCallback(async () => {
     try {
       await authApi.logout()
     } catch {
-      /* clear locally even if the server call fails */
+      /* the server session may already be gone; clear the client either way */
     }
-    clearSession()
-  }, [clearSession])
+    resetClientState()
+  }, [resetClientState])
 
   // The user's saved language preference applies as soon as they are known
   const preferredLang = user?.language
@@ -68,8 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [preferredLang])
 
   const value = useMemo(
-    () => ({ user, loading, login, loginWithToken, logout, setUser }),
-    [user, loading, login, loginWithToken, logout],
+    () => ({ user, loading, login, register, logout, setUser }),
+    [user, loading, login, register, logout],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

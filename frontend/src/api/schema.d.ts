@@ -209,6 +209,7 @@ export interface paths {
         /**
          * Register a new user
          * @description Password is stored hashed (never in plain text). Email and username must be unique.
+         *     On success the user is logged in: the session and CSRF cookies are set.
          */
         post: operations["register"];
         delete?: never;
@@ -226,7 +227,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Log in with username and password */
+        /**
+         * Log in with username and password
+         * @description Starts a new session (a fresh session id is issued on every login — no session fixation).
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -245,7 +249,8 @@ export interface paths {
         put?: never;
         /**
          * Log out
-         * @description Invalidates the current token/session. Callable from any page with one click.
+         * @description Destroys the server-side session and expires the session and CSRF cookies.
+         *     Callable from any page with one click. Idempotent: answers 204 even without a valid session.
          */
         post: operations["logout"];
         delete?: never;
@@ -321,8 +326,9 @@ export interface paths {
         };
         /**
          * Omniauth callback
-         * @description Provider redirects here with `code` and `state`. The server exchanges the code, creates the user
-         *     on first login, then redirects to the frontend with a session/token.
+         * @description Provider redirects here with `code` and `state`. The server checks `state`, exchanges the code,
+         *     creates the user on first login, sets the session and CSRF cookies, then redirects to the frontend
+         *     root (`/`). On failure it redirects to `/login?error=oauth` instead. No token ever appears in a URL.
          */
         get: operations["oauthCallback"];
         put?: never;
@@ -434,6 +440,7 @@ export interface paths {
          * @description Starts the torrent download in the background if the file is not already stored, and streams the
          *     video as soon as enough data is buffered. Supports HTTP range requests. Non-browser-native
          *     formats (e.g. mkv) are converted on the fly to a browser-readable format.
+         *     Authenticated by the session cookie, so it can be used directly as `<video src>`.
          */
         get: operations["streamMovie"];
         put?: never;
@@ -580,13 +587,6 @@ export interface components {
             /** Format: password */
             password: string;
         };
-        AuthResponse: {
-            access_token: string;
-            /** @example Bearer */
-            token_type: string;
-            expires_in: number;
-            user: components["schemas"]["User"];
-        };
         MovieSummary: {
             id: string;
             name: string;
@@ -692,7 +692,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Authenticated but not allowed (e.g. modifying someone else's resource) */
+        /** @description Authenticated but not allowed (e.g. modifying someone else's resource, or a missing / invalid CSRF token) */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -749,7 +749,13 @@ export interface components {
         Limit: number;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /**
+         * @description Two cookies: `hypertube_session=<id>; HttpOnly; Secure; SameSite=Lax; Path=/` and
+         *     `csrf_token=<random>; Secure; SameSite=Lax; Path=/` (readable by JS, echoed in `X-CSRF-Token`).
+         */
+        SessionCookies: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -1128,9 +1134,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description User created */
+            /** @description User created and logged in */
             201: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SessionCookies"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -1158,10 +1165,11 @@ export interface operations {
             /** @description Authenticated */
             200: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SessionCookies"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthResponse"];
+                    "application/json": components["schemas"]["User"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1181,6 +1189,8 @@ export interface operations {
             /** @description Logged out */
             204: {
                 headers: {
+                    /** @description Expires `hypertube_session` and `csrf_token` (`Max-Age=0`). */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -1288,10 +1298,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to the frontend */
+            /** @description Redirect to the frontend (`/` on success, `/login?error=oauth` on failure) */
             302: {
                 headers: {
                     Location?: string;
+                    "Set-Cookie": components["headers"]["SessionCookies"];
                     [name: string]: unknown;
                 };
                 content?: never;

@@ -1,18 +1,26 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/context'
 import { OAuthButtons } from '../components/OAuthButtons'
 import { FormField, FormMessage, SubmitButton } from '../components/FormField'
 import { rules, validate, type Errors } from '../lib/validation'
 
+/** Only allow in-app paths as post-login destinations (prevents open redirects). */
+function safeRedirect(path: unknown): string {
+  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') ? path : '/'
+}
+
 export default function Login() {
   const { t } = useTranslation()
   const { login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as { from?: string } | null)?.from ?? '/'
+  const [params] = useSearchParams()
+  const from = safeRedirect((location.state as { from?: unknown } | null)?.from)
+  // Set by the backend when an Omniauth flow fails (redirect to /login?error=oauth)
+  const oauthFailed = params.get('error') === 'oauth'
 
   const [values, setValues] = useState({ username: '', password: '' })
   const [errors, setErrors] = useState<Errors<'username' | 'password'>>({})
@@ -32,11 +40,12 @@ export default function Login() {
 
     setBusy(true)
     try {
-      await login(values.username.trim(), values.password)
+      await login({ username: values.username.trim(), password: values.password })
       navigate(from, { replace: true })
     } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0
       setFormError(
-        err instanceof ApiError && err.status === 401 ? t('auth.invalidCredentials') : t('errors.generic'),
+        status === 401 ? t('auth.invalidCredentials') : status === 429 ? t('auth.tooManyAttempts') : t('errors.generic'),
       )
     } finally {
       setBusy(false)
@@ -47,6 +56,7 @@ export default function Login() {
     <div className="mx-auto max-w-sm space-y-4">
       <h1 className="text-2xl font-semibold">{t('auth.loginTitle')}</h1>
       <form onSubmit={onSubmit} noValidate className="space-y-4">
+        {oauthFailed && !formError && <FormMessage kind="error">{t('auth.oauthFailed')}</FormMessage>}
         {formError && <FormMessage kind="error">{formError}</FormMessage>}
         <FormField
           label={t('auth.username')}

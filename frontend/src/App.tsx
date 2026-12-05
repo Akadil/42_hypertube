@@ -5,7 +5,6 @@ import { GuestOnly, RequireAuth } from './components/RouteGuards'
 import ForgotPassword from './pages/ForgotPassword'
 import Library from './pages/Library'
 import Login from './pages/Login'
-import OAuthCallback from './pages/OAuthCallback'
 import Placeholder from './pages/Placeholder'
 import Profile from './pages/Profile'
 import Register from './pages/Register'
@@ -28,7 +27,6 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
           </Route>
           <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/auth/callback" element={<OAuthCallback />} />
 
           <Route element={<RequireAuth />}>
             <Route path="/" element={<Library />} />

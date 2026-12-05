@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError } from '../api/client'
-import { authApi } from '../api/endpoints'
 import { useAuth } from '../auth/context'
 import { OAuthButtons } from '../components/OAuthButtons'
 import { FormField, FormMessage, SubmitButton } from '../components/FormField'
@@ -12,7 +11,7 @@ type Field = 'email' | 'username' | 'first_name' | 'last_name' | 'password'
 
 export default function Register() {
   const { t, i18n } = useTranslation()
-  const { login } = useAuth()
+  const { register } = useAuth()
   const navigate = useNavigate()
 
   const [values, setValues] = useState<Record<Field, string>>({
@@ -47,15 +46,15 @@ export default function Register() {
 
     setBusy(true)
     try {
-      await authApi.register({
-        ...values,
+      // The server starts a session for the new account: no separate login call
+      await register({
         email: values.email.trim(),
         username: values.username.trim(),
         first_name: values.first_name.trim(),
         last_name: values.last_name.trim(),
+        password: values.password,
         language: i18n.language,
       })
-      await login(values.username.trim(), values.password)
       navigate('/', { replace: true })
     } catch (err) {
       if (err instanceof ApiError && Object.keys(err.fields).length) {
