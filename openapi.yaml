@@ -1,0 +1,1287 @@
+openapi: 3.0.3
+info:
+  title: Hypertube API
+  version: 1.0.0
+  description: |
+    REST API for Hypertube.
+
+    The spec is organised in two parts:
+
+    1. **Subject API** (tags prefixed `Subject:`) — routes explicitly required by section III.4 of the subject.
+    2. **Additional API** (tags prefixed `Extra:`) — routes the backend needs to satisfy the rest of the
+       mandatory part (registration, login, OAuth/Omniauth, password reset, search/pagination,
+       streaming, subtitles, watched state, uploads).
+
+    Rules from the subject enforced here:
+    - Authenticated users only, except the front page (`GET /movies` without filters) and the auth routes.
+    - A user can read any profile but only update their own (otherwise **403**). Email is only returned to the profile owner.
+    - Any route/method not described here must be rejected with the appropriate HTTP code (404 / 405).
+servers:
+  - url: http://localhost:3000
+    description: Local development
+
+tags:
+  - name: "Subject: OAuth2"
+  - name: "Subject: Users"
+  - name: "Subject: Movies"
+  - name: "Subject: Comments"
+  - name: "Extra: Auth"
+  - name: "Extra: Users"
+  - name: "Extra: Movies"
+  - name: "Extra: Comments"
+  - name: "Extra: Streaming"
+  - name: "Extra: Misc"
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ===========================================================================
+  # PART 1 — SUBJECT API (section III.4)
+  # ===========================================================================
+  /oauth/token:
+    post:
+      tags: ["Subject: OAuth2"]
+      summary: Obtain an access token
+      description: Expects client id + secret, returns an auth token (OAuth2 client credentials grant).
+      operationId: createOAuthToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/OAuthTokenRequest"
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthTokenRequest"
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthTokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /users:
+    get:
+      tags: ["Subject: Users"]
+      summary: List users
+      description: Returns a list of users with their id and username.
+      operationId: listUsers
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: ["Subject: Users"]
+      summary: Get a user
+      description: |
+        Returns username and profile picture URL (plus public profile information).
+        The `email` field is **only** present when the requester is the profile owner.
+      operationId: getUser
+      responses:
+        "200":
+          description: The user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: ["Subject: Users"]
+      summary: Update a user
+      description: |
+        Restricted to the authenticated user's own profile.
+        Any attempt to modify another user's profile returns **403**.
+      operationId: updateUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdate"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /movies:
+    get:
+      tags: ["Subject: Movies"]
+      summary: List movies (front page)
+      description: |
+        Returns the list of movies available on the front page, with their id and name.
+        Accessible **without authentication** (front page = top movies).
+
+        Authenticated clients may additionally use the search / sort / filter / pagination
+        query parameters (see the Library part of the subject). Without `query`, the most popular
+        videos are returned; with `query`, results are sorted by name.
+      operationId: listMovies
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: query
+          in: query
+          description: Search text (authenticated only). Queries at least two external sources.
+          schema:
+            type: string
+            maxLength: 200
+        - name: sort
+          in: query
+          description: Sort criterion. Defaults to `name` when searching, `popularity` otherwise.
+          schema:
+            type: string
+            enum: [name, popularity, rating, year, genre]
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - name: genre
+          in: query
+          schema:
+            type: string
+        - name: year_from
+          in: query
+          schema:
+            type: integer
+            minimum: 1888
+        - name: year_to
+          in: query
+          schema:
+            type: integer
+        - name: rating_min
+          in: query
+          description: Minimum IMDb/OMDb/TMDb rating.
+          schema:
+            type: number
+            minimum: 0
+            maximum: 10
+        - name: rating_max
+          in: query
+          schema:
+            type: number
+            minimum: 0
+            maximum: 10
+      responses:
+        "200":
+          description: Movies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MoviePage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /movies/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MovieId"
+    get:
+      tags: ["Subject: Movies"]
+      summary: Get a movie
+      description: |
+        Returns all the relevant information previously collected: name, id, IMDb (OMDb/TMDb) mark,
+        production year, length, available subtitles, number of comments, plus summary and cast.
+      operationId: getMovie
+      responses:
+        "200":
+          description: The movie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Movie"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /comments:
+    get:
+      tags: ["Subject: Comments"]
+      summary: List latest comments
+      description: Returns the latest comments (author username, date, content, id).
+      operationId: listComments
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Latest comments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Comment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: ["Subject: Comments"]
+      summary: Post a comment
+      description: Expected data - `comment` and `movie_id`. The rest (author, date, id) is filled by the server.
+      operationId: createComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentCreateWithMovie"
+      responses:
+        "201":
+          description: Comment created
+          headers:
+            Location:
+              description: URL of the new comment
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /comments/{id}:
+    parameters:
+      - $ref: "#/components/parameters/CommentId"
+    get:
+      tags: ["Subject: Comments"]
+      summary: Get a comment
+      description: Returns the comment, author's username, comment id and date posted.
+      operationId: getComment
+      responses:
+        "200":
+          description: The comment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: ["Subject: Comments"]
+      summary: Update a comment
+      description: Expected data - `comment`, `username`. Only the author may edit (403 otherwise).
+      operationId: updateComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentUpdate"
+      responses:
+        "200":
+          description: Updated comment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: ["Subject: Comments"]
+      summary: Delete a comment
+      description: Only the author may delete (403 otherwise).
+      operationId: deleteComment
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /movies/{movie_id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/MovieIdPath"
+    get:
+      tags: ["Subject: Comments"]
+      summary: List comments of a movie
+      operationId: listMovieComments
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Comments of the movie
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Comment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: ["Subject: Comments"]
+      summary: Post a comment on a movie
+      description: Expected data - `comment`. `movie_id` comes from the path; the rest is filled by the server.
+      operationId: createMovieComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentCreate"
+      responses:
+        "201":
+          description: Comment created
+          headers:
+            Location:
+              description: URL of the new comment
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ===========================================================================
+  # PART 2 — ADDITIONAL API NEEDED BY THE BACKEND
+  # ===========================================================================
+
+  # ---- Auth -----------------------------------------------------------------
+  /auth/register:
+    post:
+      tags: ["Extra: Auth"]
+      summary: Register a new user
+      description: Password is stored hashed (never in plain text). Email and username must be unique.
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/login:
+    post:
+      tags: ["Extra: Auth"]
+      summary: Log in with username and password
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /auth/logout:
+    post:
+      tags: ["Extra: Auth"]
+      summary: Log out
+      description: Invalidates the current token/session. Callable from any page with one click.
+      operationId: logout
+      responses:
+        "204":
+          description: Logged out
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/password/forgot:
+    post:
+      tags: ["Extra: Auth"]
+      summary: Request a password reset email
+      description: |
+        Always answers 202 regardless of whether the email exists (prevents user enumeration).
+        If the account exists, an email with a single-use, expiring reset link is sent.
+      operationId: forgotPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        "202":
+          description: Request accepted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /auth/password/reset:
+    post:
+      tags: ["Extra: Auth"]
+      summary: Reset the password using an emailed token
+      operationId: resetPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token:
+                  type: string
+                  description: Single-use token from the reset email.
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+      responses:
+        "204":
+          description: Password updated
+        "400":
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/oauth/{provider}:
+    get:
+      tags: ["Extra: Auth"]
+      summary: Start an Omniauth login/registration
+      description: Redirects the browser to the provider's authorization page. At least `42` and one other provider.
+      operationId: oauthStart
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/OAuthProvider"
+      responses:
+        "302":
+          description: Redirect to the provider
+          headers:
+            Location:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /auth/oauth/{provider}/callback:
+    get:
+      tags: ["Extra: Auth"]
+      summary: Omniauth callback
+      description: |
+        Provider redirects here with `code` and `state`. The server exchanges the code, creates the user
+        on first login, then redirects to the frontend with a session/token.
+      operationId: oauthCallback
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/OAuthProvider"
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the frontend
+          headers:
+            Location:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ---- Users ----------------------------------------------------------------
+  /users/me:
+    get:
+      tags: ["Extra: Users"]
+      summary: Get the current user
+      description: Same as `GET /users/{id}` for the caller, including private fields (email, preferred language).
+      operationId: getMe
+      responses:
+        "200":
+          description: The current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /users/{id}/picture:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    put:
+      tags: ["Extra: Users"]
+      summary: Upload a profile picture
+      description: |
+        Own profile only (403 otherwise). The file is validated (type, size, actual image content) and
+        re-encoded server side; only image types are accepted.
+      operationId: uploadUserPicture
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PNG, JPEG or WebP, max 2 MB.
+      responses:
+        "200":
+          description: Picture updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  picture_url:
+                    type: string
+                    format: uri
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          description: File too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: Unsupported media type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: ["Extra: Users"]
+      summary: Remove the profile picture
+      operationId: deleteUserPicture
+      responses:
+        "204":
+          description: Removed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ---- Movies ---------------------------------------------------------------
+  /movies/{id}/watched:
+    parameters:
+      - $ref: "#/components/parameters/MovieId"
+    put:
+      tags: ["Extra: Movies"]
+      summary: Mark a movie as watched by the current user
+      description: Idempotent. Also refreshes the "last watched" date used by the 1-month cleanup.
+      operationId: markWatched
+      responses:
+        "204":
+          description: Marked as watched
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: ["Extra: Movies"]
+      summary: Mark a movie as unwatched
+      operationId: markUnwatched
+      responses:
+        "204":
+          description: Marked as unwatched
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /movies/genres:
+    get:
+      tags: ["Extra: Movies"]
+      summary: List available genres
+      description: Used by the frontend to build the genre filter.
+      operationId: listGenres
+      responses:
+        "200":
+          description: Genres
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ---- Streaming ------------------------------------------------------------
+  /movies/{id}/stream:
+    parameters:
+      - $ref: "#/components/parameters/MovieId"
+    get:
+      tags: ["Extra: Streaming"]
+      summary: Stream the video
+      description: |
+        Starts the torrent download in the background if the file is not already stored, and streams the
+        video as soon as enough data is buffered. Supports HTTP range requests. Non-browser-native
+        formats (e.g. mkv) are converted on the fly to a browser-readable format.
+      operationId: streamMovie
+      parameters:
+        - name: Range
+          in: header
+          description: Byte range, e.g. `bytes=0-1023`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Full content
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+            video/webm:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Partial content
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+            video/webm:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "416":
+          description: Range not satisfiable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Not enough data buffered yet, retry shortly
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /movies/{id}/status:
+    parameters:
+      - $ref: "#/components/parameters/MovieId"
+    get:
+      tags: ["Extra: Streaming"]
+      summary: Download / stream status
+      description: Lets the player show a loading state while the torrent starts and buffers.
+      operationId: getMovieStatus
+      responses:
+        "200":
+          description: Current status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /movies/{id}/subtitles/{lang}:
+    parameters:
+      - $ref: "#/components/parameters/MovieId"
+      - name: lang
+        in: path
+        required: true
+        description: ISO 639-1 language code (e.g. `en`, `fr`).
+        schema:
+          type: string
+          pattern: "^[a-z]{2}$"
+    get:
+      tags: ["Extra: Streaming"]
+      summary: Get subtitles for a language
+      description: Served as WebVTT for the HTML5 player. English is fetched when available; the user's preferred language too when different from the video's.
+      operationId: getSubtitles
+      responses:
+        "200":
+          description: WebVTT subtitles
+          content:
+            text/vtt:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---- Misc -----------------------------------------------------------------
+  /health:
+    get:
+      tags: ["Extra: Misc"]
+      summary: Health check
+      operationId: health
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from `POST /oauth/token` (clients) or `POST /auth/login` / Omniauth (users).
+    oauth2ClientCredentials:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: /oauth/token
+          scopes: {}
+
+  parameters:
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    MovieId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        description: Internal movie id.
+    MovieIdPath:
+      name: movie_id
+      in: path
+      required: true
+      schema:
+        type: string
+    CommentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    OAuthProvider:
+      name: provider
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: ["42", github, google]
+    Page:
+      name: page
+      in: query
+      description: 1-based page number (used by the frontend's infinite scroll).
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    # ---- OAuth2 ----
+    OAuthTokenRequest:
+      type: object
+      required: [client_id, client_secret, grant_type]
+      properties:
+        grant_type:
+          type: string
+          enum: [client_credentials]
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          format: password
+    OAuthTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          description: Lifetime in seconds.
+
+    # ---- Users ----
+    UserSummary:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        first_name:
+          type: string
+        last_name:
+          type: string
+        picture_url:
+          type: string
+          format: uri
+          nullable: true
+        email:
+          type: string
+          format: email
+          description: Only returned to the profile owner.
+        language:
+          type: string
+          description: Preferred language (ISO 639-1). Only returned to the profile owner. Defaults to `en`.
+          default: en
+    UserUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: "^[A-Za-z0-9_.-]+$"
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+        picture_url:
+          type: string
+          format: uri
+        first_name:
+          type: string
+          maxLength: 64
+        last_name:
+          type: string
+          maxLength: 64
+        language:
+          type: string
+          pattern: "^[a-z]{2}$"
+
+    # ---- Auth ----
+    RegisterRequest:
+      type: object
+      required: [email, username, first_name, last_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: "^[A-Za-z0-9_.-]+$"
+        first_name:
+          type: string
+          maxLength: 64
+        last_name:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Must meet the strength policy (length, mixed classes).
+        language:
+          type: string
+          pattern: "^[a-z]{2}$"
+          default: en
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    AuthResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+        user:
+          $ref: "#/components/schemas/User"
+
+    # ---- Movies ----
+    MovieSummary:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        rating:
+          type: number
+          nullable: true
+          description: IMDb / OMDb / TMDb rating, if available.
+        cover_url:
+          type: string
+          format: uri
+          nullable: true
+        watched:
+          type: boolean
+          description: Whether the current user has watched it (omitted for anonymous front-page calls).
+    MoviePage:
+      type: object
+      required: [items, page, limit, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MovieSummary"
+        page:
+          type: integer
+        limit:
+          type: integer
+        has_more:
+          type: boolean
+          description: Lets the frontend know whether to load another page on scroll.
+    CastMember:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        role:
+          type: string
+          description: e.g. producer, director, actor.
+    SubtitleInfo:
+      type: object
+      required: [lang, url]
+      properties:
+        lang:
+          type: string
+        url:
+          type: string
+          description: URL of the WebVTT file.
+    Movie:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        rating:
+          type: number
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        length:
+          type: integer
+          nullable: true
+          description: Duration in minutes.
+        summary:
+          type: string
+          nullable: true
+        genres:
+          type: array
+          items:
+            type: string
+        cast:
+          type: array
+          description: At least producer, director and main cast when available.
+          items:
+            $ref: "#/components/schemas/CastMember"
+        cover_url:
+          type: string
+          format: uri
+          nullable: true
+        subtitles:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubtitleInfo"
+        comments_count:
+          type: integer
+        watched:
+          type: boolean
+    StreamStatus:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [not_started, downloading, ready_to_stream, converting, complete, error]
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+        peers:
+          type: integer
+        download_speed:
+          type: integer
+          description: Bytes per second.
+
+    # ---- Comments ----
+    Comment:
+      type: object
+      required: [id, comment, username, date]
+      properties:
+        id:
+          type: integer
+          format: int64
+        comment:
+          type: string
+        username:
+          type: string
+          description: Author's username.
+        movie_id:
+          type: string
+        date:
+          type: string
+          format: date-time
+    CommentCreate:
+      type: object
+      required: [comment]
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    CommentCreateWithMovie:
+      type: object
+      required: [comment, movie_id]
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        movie_id:
+          type: string
+    CommentUpdate:
+      type: object
+      required: [comment]
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        username:
+          type: string
+
+    # ---- Errors ----
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: not_found
+        message:
+          type: string
+    ValidationError:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            errors:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+
+  responses:
+    BadRequest:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Authenticated but not allowed (e.g. modifying someone else's resource)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource or route not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Conflict (e.g. username or email already taken)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
