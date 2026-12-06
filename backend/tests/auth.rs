@@ -240,3 +240,122 @@ async fn password_reset_flow(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn password_reset_revokes_sessions_and_normalizes_email(pool: PgPool) {
+    let mailer = Arc::new(CaptureMailer::default());
+    let app = app(pool, mailer.clone());
+
+    let mut upper = register_body();
+    upper["email"] = "Ada@Example.COM".into();
+    let res = call(&app, json_req("POST", "/auth/register", upper)).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let created = body_json(res).await;
+    assert_eq!(created["email"], "ada@example.com");
+
+    // Duplicate email differing only by case -> 409.
+    let mut dup = register_body();
+    dup["username"] = "ada2".into();
+    dup["email"] = "ADA@example.com".into();
+    let res = call(&app, json_req("POST", "/auth/register", dup)).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+
+    // Log in to create an active session.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/login",
+            serde_json::json!({"username": "ada", "password": "Str0ngPass"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let session_token = body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Forgot password matches case-insensitively.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/password/forgot",
+            serde_json::json!({"email": "ADA@EXAMPLE.COM"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let link = mailer.sent.lock().unwrap()[0].1.clone();
+    let reset_token = link.split("token=").nth(1).unwrap().to_string();
+
+    // Control characters in reset password are rejected with 422.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/password/reset",
+            serde_json::json!({"token": reset_token, "password": "N3w\x00Passw0rd"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Valid reset succeeds and revokes the existing session.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/password/reset",
+            serde_json::json!({"token": reset_token, "password": "N3wPassw0rd"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let res = call(&app, authed_req("POST", "/auth/logout", &session_token)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rate_limiting_is_scoped_per_action_and_returns_json(pool: PgPool) {
+    let mailer = Arc::new(CaptureMailer::default());
+    let app = app(pool, mailer);
+
+    for _ in 0..5 {
+        let res = call(
+            &app,
+            json_req(
+                "POST",
+                "/auth/login",
+                serde_json::json!({"username": "ada@example.com", "password": "Wr0ngPass"}),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/login",
+            serde_json::json!({"username": "ada@example.com", "password": "Wr0ngPass"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body_json(res).await["code"], "too_many_requests");
+
+    // Hitting the login limit does not block forgot_password for the same identifier.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/password/forgot",
+            serde_json::json!({"email": "ada@example.com"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+}

@@ -3,23 +3,20 @@ use validator::Validate;
 
 use crate::users::dto::UserResponse;
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Deserialize, Validate)]
 pub struct RegisterRequest {
     #[validate(email)]
     pub email: String,
-    #[validate(length(min = 3, max = 32))]
     pub username: String,
     #[validate(length(min = 1, max = 64))]
     pub first_name: String,
     #[validate(length(min = 1, max = 64))]
     pub last_name: String,
-    #[validate(length(min = 8, max = 128))]
     pub password: String,
-    #[validate(length(min = 2, max = 2))]
     pub language: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Deserialize, Validate)]
 pub struct LoginRequest {
     #[validate(length(min = 1))]
     pub username: String,
@@ -33,11 +30,10 @@ pub struct ForgotPasswordRequest {
     pub email: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Deserialize, Validate)]
 pub struct ResetPasswordRequest {
     #[validate(length(min = 1))]
     pub token: String,
-    #[validate(length(min = 8, max = 128))]
     pub password: String,
 }
 

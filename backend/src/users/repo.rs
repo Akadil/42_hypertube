@@ -1,9 +1,12 @@
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 use crate::users::model::{NewUser, User};
 
 /// Inserts a user and returns the stored row.
-pub async fn create(pool: &PgPool, new: &NewUser) -> Result<User, sqlx::Error> {
+pub async fn create<'e, E>(executor: E, new: &NewUser) -> Result<User, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
     sqlx::query_as::<_, User>(
         "INSERT INTO users (email, username, password_hash, first_name, last_name, language)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -16,7 +19,7 @@ pub async fn create(pool: &PgPool, new: &NewUser) -> Result<User, sqlx::Error> {
     .bind(&new.first_name)
     .bind(&new.last_name)
     .bind(&new.language)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
 }
 
@@ -46,7 +49,7 @@ pub async fn by_email(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx::
     sqlx::query_as::<_, User>(
         "SELECT id, email, username, password_hash, first_name, last_name, language,
                 profile_picture_url, created_at, updated_at
-         FROM users WHERE email = $1",
+         FROM users WHERE lower(email) = lower($1)",
     )
     .bind(email)
     .fetch_optional(pool)
@@ -67,7 +70,10 @@ pub async fn list(pool: &PgPool, limit: i64, offset: i64) -> Result<Vec<User>, s
 }
 
 /// Writes back every column of a user row.
-pub async fn update(pool: &PgPool, user: &User) -> Result<User, sqlx::Error> {
+pub async fn update<'e, E>(executor: E, user: &User) -> Result<Option<User>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
     sqlx::query_as::<_, User>(
         "UPDATE users SET email = $1, username = $2, password_hash = $3, first_name = $4,
                           last_name = $5, language = $6, profile_picture_url = $7, updated_at = now()
@@ -83,7 +89,7 @@ pub async fn update(pool: &PgPool, user: &User) -> Result<User, sqlx::Error> {
     .bind(&user.language)
     .bind(&user.profile_picture_url)
     .bind(user.id)
-    .fetch_one(pool)
+    .fetch_optional(executor)
     .await
 }
 

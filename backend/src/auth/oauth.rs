@@ -1,19 +1,28 @@
+use std::time::Duration as StdDuration;
+
 use axum::{
-    extract::{Path, Query, State},
+    extract::State,
     http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
 use chrono::{Duration, Utc};
 use serde::Deserialize;
+use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use crate::{
-    auth::handlers,
+    auth::{handlers, validate},
     config::Config,
     error::{ApiError, ApiResult},
+    extract::{ApiPath, ApiQuery},
     state::AppState,
-    users::{model::NewUser, model::User, repo},
+    users::{
+        model::{NewUser, User},
+        repo,
+    },
 };
+
+const OAUTH_HTTP_TIMEOUT: StdDuration = StdDuration::from_secs(15);
 
 /// The providers we support. The subject requires 42 plus one more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +102,10 @@ fn redirect_302(location: String) -> Response {
 
 /// GET /auth/oauth/{provider}: stores a fresh CSRF state and redirects the
 /// browser to the provider's authorization page.
-pub async fn start(Path(name): Path<String>, State(state): State<AppState>) -> ApiResult<Response> {
+pub async fn start(
+    ApiPath(name): ApiPath<String>,
+    State(state): State<AppState>,
+) -> ApiResult<Response> {
     let provider = Provider::parse(&name)
         .ok_or_else(|| ApiError::NotFound(format!("unknown oauth provider: {name}")))?;
     let cfg = provider_config(&state.config, provider)
@@ -132,14 +144,24 @@ pub async fn start(Path(name): Path<String>, State(state): State<AppState>) -> A
 /// code for an access token, fetches the profile, finds or creates the
 /// local user, then redirects to the frontend with a session token.
 pub async fn callback(
-    Path(name): Path<String>,
-    Query(query): Query<CallbackQuery>,
+    ApiPath(name): ApiPath<String>,
+    ApiQuery(query): ApiQuery<CallbackQuery>,
     State(state): State<AppState>,
 ) -> ApiResult<Response> {
     let provider = Provider::parse(&name)
         .ok_or_else(|| ApiError::NotFound(format!("unknown oauth provider: {name}")))?;
     let cfg = provider_config(&state.config, provider)
         .ok_or_else(|| ApiError::NotFound(format!("oauth provider not configured: {name}")))?;
+
+    if query.code.is_empty()
+        || query.state.is_empty()
+        || !validate::no_control_chars(&query.state)
+        || !validate::no_control_chars(&query.code)
+    {
+        return Err(ApiError::BadRequest(
+            "invalid or expired oauth state".to_string(),
+        ));
+    }
 
     // The state is deleted on use, so it cannot be replayed.
     let used: Option<(String,)> = sqlx::query_as(
@@ -159,8 +181,75 @@ pub async fn callback(
     let profile = exchange_code(&cfg, provider, &query.code).await?;
     let user = find_or_create_user(&state, provider.as_str(), &profile).await?;
     let (token, _) = handlers::issue_user_token(&state, user.id).await?;
-    let target = format!("{}/auth/callback?token={token}", state.config.frontend_url);
+    let frontend = state.config.frontend_url.trim_end_matches('/');
+    let target = format!("{frontend}/auth/callback?token={token}");
     Ok(redirect_302(target))
+}
+
+/// Extracts a non-empty string or integer id from a provider JSON object.
+fn json_id(value: &serde_json::Value) -> Option<String> {
+    if let Some(n) = value.as_i64() {
+        Some(n.to_string())
+    } else if let Some(n) = value.as_u64() {
+        Some(n.to_string())
+    } else {
+        value
+            .as_str()
+            .filter(|s| !s.is_empty() && validate::no_control_chars(s))
+            .map(str::to_string)
+    }
+}
+
+/// Picks a verified email from GitHub's `/user/emails` payload, preferring
+/// the primary verified address. Rejects unverified emails so an attacker
+/// cannot hijack an existing local account by email matching.
+fn pick_verified_github_email(emails: &[serde_json::Value]) -> Option<String> {
+    let primary_verified = emails.iter().find(|entry| {
+        entry["primary"].as_bool() == Some(true) && entry["verified"].as_bool() == Some(true)
+    });
+    let any_verified = emails
+        .iter()
+        .find(|entry| entry["verified"].as_bool() == Some(true));
+    primary_verified
+        .or(any_verified)
+        .and_then(|entry| entry["email"].as_str())
+        .filter(|email| !email.is_empty() && validate::no_control_chars(email))
+        .map(|email| email.trim().to_ascii_lowercase())
+}
+
+fn sanitize_profile_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>'))
+        .take(validate::NAME_MAX)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Normalizes a provider login into the allowed username character set and
+/// length bounds (3..=32).
+fn sanitize_username_base(raw: &str) -> String {
+    let mut cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        .take(validate::USERNAME_MAX)
+        .collect();
+    if cleaned.len() < validate::USERNAME_MIN {
+        cleaned = format!("user_{cleaned}");
+        if cleaned.len() < validate::USERNAME_MIN {
+            cleaned = "user".to_string();
+        }
+    }
+    cleaned
+}
+
+fn safe_picture_url(raw: Option<&str>) -> Option<String> {
+    let url = raw?.trim();
+    if url.is_empty() || url.len() > validate::MAX_URL_LEN || !validate::no_control_chars(url) {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| url.to_string())
 }
 
 /// Exchanges the authorization code and fetches the normalized profile.
@@ -169,7 +258,13 @@ async fn exchange_code(
     provider: Provider,
     code: &str,
 ) -> Result<OAuthProfile, ApiError> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(OAUTH_HTTP_TIMEOUT)
+        .build()
+        .map_err(|err| {
+            tracing::error!(error = %err, "could not build oauth http client");
+            ApiError::Internal
+        })?;
     let token_resp = client
         .post(cfg.token_url)
         .header("accept", "application/json")
@@ -193,6 +288,7 @@ async fn exchange_code(
     })?;
     let access_token = token_body["access_token"]
         .as_str()
+        .filter(|s| !s.is_empty())
         .ok_or(ApiError::Unauthorized)?
         .to_string();
 
@@ -208,18 +304,22 @@ async fn exchange_code(
                 .json()
                 .await
                 .map_err(|_| ApiError::Unauthorized)?;
-            let first_name = me["first_name"].as_str().unwrap_or("").to_string();
-            let last_name = me["last_name"].as_str().unwrap_or("").to_string();
+            let provider_user_id = json_id(&me["id"]).ok_or(ApiError::Unauthorized)?;
+            let email = me["email"]
+                .as_str()
+                .filter(|email| !email.is_empty() && validate::no_control_chars(email))
+                .ok_or(ApiError::Unauthorized)?
+                .trim()
+                .to_ascii_lowercase();
+            let first_name = sanitize_profile_name(me["first_name"].as_str().unwrap_or(""));
+            let last_name = sanitize_profile_name(me["last_name"].as_str().unwrap_or(""));
             Ok(OAuthProfile {
-                provider_user_id: me["id"].to_string(),
+                provider_user_id,
                 username: me["login"].as_str().unwrap_or("user").to_string(),
-                email: me["email"]
-                    .as_str()
-                    .ok_or(ApiError::Unauthorized)?
-                    .to_string(),
+                email,
                 first_name,
                 last_name,
-                picture_url: me["image"]["link"].as_str().map(str::to_string),
+                picture_url: safe_picture_url(me["image"]["link"].as_str()),
             })
         }
         Provider::Github => {
@@ -235,42 +335,33 @@ async fn exchange_code(
                 .json()
                 .await
                 .map_err(|_| ApiError::Unauthorized)?;
-            // GitHub emails can be private, so fetch the primary address.
-            let email = match user["email"].as_str() {
-                Some(email) if !email.is_empty() => email.to_string(),
-                _ => {
-                    let emails: Vec<serde_json::Value> = client
-                        .get("https://api.github.com/user/emails")
-                        .header("accept", "application/vnd.github+json")
-                        .header("user-agent", "hypertube")
-                        .bearer_auth(&access_token)
-                        .send()
-                        .await
-                        .and_then(|resp| resp.error_for_status())
-                        .map_err(|_| ApiError::Unauthorized)?
-                        .json()
-                        .await
-                        .map_err(|_| ApiError::Unauthorized)?;
-                    emails
-                        .iter()
-                        .find(|entry| entry["primary"].as_bool() == Some(true))
-                        .and_then(|entry| entry["email"].as_str())
-                        .ok_or(ApiError::Unauthorized)?
-                        .to_string()
-                }
-            };
-            let name = user["name"].as_str().unwrap_or("");
+            let provider_user_id = json_id(&user["id"]).ok_or(ApiError::Unauthorized)?;
+            // Always fetch /user/emails so we only trust a verified address.
+            let emails: Vec<serde_json::Value> = client
+                .get("https://api.github.com/user/emails")
+                .header("accept", "application/vnd.github+json")
+                .header("user-agent", "hypertube")
+                .bearer_auth(&access_token)
+                .send()
+                .await
+                .and_then(|resp| resp.error_for_status())
+                .map_err(|_| ApiError::Unauthorized)?
+                .json()
+                .await
+                .map_err(|_| ApiError::Unauthorized)?;
+            let email = pick_verified_github_email(&emails).ok_or(ApiError::Unauthorized)?;
+            let name = sanitize_profile_name(user["name"].as_str().unwrap_or(""));
             let (first_name, last_name) = match name.split_once(' ') {
-                Some((first, last)) => (first.to_string(), last.to_string()),
-                None => (name.to_string(), String::new()),
+                Some((first, last)) => (first.to_string(), last.trim().to_string()),
+                None => (name, String::new()),
             };
             Ok(OAuthProfile {
-                provider_user_id: user["id"].to_string(),
+                provider_user_id,
                 username: user["login"].as_str().unwrap_or("user").to_string(),
                 email,
                 first_name,
                 last_name,
-                picture_url: user["avatar_url"].as_str().map(str::to_string),
+                picture_url: safe_picture_url(user["avatar_url"].as_str()),
             })
         }
     }
@@ -310,7 +401,9 @@ async fn find_or_create_user(
         last_name: profile.last_name.clone(),
         language: "en".to_string(),
     };
-    let user = repo::create(&state.pool, &new_user).await.map_err(|err| {
+
+    let mut tx = state.pool.begin().await?;
+    let mut user = repo::create(&mut *tx, &new_user).await.map_err(|err| {
         if repo::is_unique_violation(&err) {
             ApiError::Conflict("email or username already taken".to_string())
         } else {
@@ -321,38 +414,100 @@ async fn find_or_create_user(
         sqlx::query("UPDATE users SET profile_picture_url = $1 WHERE id = $2")
             .bind(url)
             .bind(user.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+        user.profile_picture_url = Some(url.clone());
     }
-    link_identity(&state.pool, user.id, provider, &profile.provider_user_id).await?;
+    link_identity(&mut *tx, user.id, provider, &profile.provider_user_id).await?;
+    tx.commit().await?;
     Ok(user)
 }
 
-async fn link_identity(
-    pool: &sqlx::PgPool,
+async fn link_identity<'e, E>(
+    executor: E,
     user_id: i64,
     provider: &str,
     provider_user_id: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
     sqlx::query(
         "INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES ($1, $2, $3)",
     )
     .bind(user_id)
     .bind(provider)
     .bind(provider_user_id)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
 
-/// Appends the provider user id when the preferred username is taken.
+/// Appends a short random hex suffix when the sanitized preferred username is
+/// already taken, keeping the result within USERNAME_MAX (32 characters).
 async fn unique_username(pool: &sqlx::PgPool, preferred: &str) -> Result<String, ApiError> {
-    if repo::by_username(pool, preferred).await?.is_none() {
-        return Ok(preferred.to_string());
+    let base = sanitize_username_base(preferred);
+    if repo::by_username(pool, &base).await?.is_none() {
+        return Ok(base);
     }
-    let mut candidate = format!("{preferred}-{}", Uuid::new_v4().simple());
-    while repo::by_username(pool, &candidate).await?.is_some() {
-        candidate = format!("{preferred}-{}", Uuid::new_v4().simple());
+    let prefix = &base[..base.len().min(validate::USERNAME_MAX - 9)];
+    loop {
+        let suffix = &Uuid::new_v4().simple().to_string()[..8];
+        let candidate = format!("{prefix}-{suffix}");
+        if repo::by_username(pool, &candidate).await?.is_none() {
+            return Ok(candidate);
+        }
     }
-    Ok(candidate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_id_rejects_null_and_empty() {
+        assert_eq!(json_id(&serde_json::json!(42)), Some("42".to_string()));
+        assert_eq!(json_id(&serde_json::json!("abc")), Some("abc".to_string()));
+        assert_eq!(json_id(&serde_json::Value::Null), None);
+        assert_eq!(json_id(&serde_json::json!("")), None);
+        assert_eq!(json_id(&serde_json::json!(true)), None);
+    }
+
+    #[test]
+    fn github_email_requires_verified() {
+        let unverified = vec![serde_json::json!({
+            "email": "victim@example.com",
+            "primary": true,
+            "verified": false
+        })];
+        assert_eq!(pick_verified_github_email(&unverified), None);
+
+        let mixed = vec![
+            serde_json::json!({
+                "email": "unverified@example.com",
+                "primary": true,
+                "verified": false
+            }),
+            serde_json::json!({
+                "email": "Real@Example.com",
+                "primary": false,
+                "verified": true
+            }),
+        ];
+        assert_eq!(
+            pick_verified_github_email(&mixed),
+            Some("real@example.com".to_string())
+        );
+    }
+
+    #[test]
+    fn username_sanitization_stays_valid() {
+        assert!(validate::valid_username(&sanitize_username_base("ab")));
+        assert!(validate::valid_username(&sanitize_username_base(
+            "very_long_github_username_that_exceeds_thirty_two_chars"
+        )));
+        assert!(validate::valid_username(&sanitize_username_base(
+            "bad name!@#"
+        )));
+    }
 }

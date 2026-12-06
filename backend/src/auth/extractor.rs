@@ -81,10 +81,11 @@ fn bearer_token(parts: &Parts) -> Result<String, ApiError> {
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .ok_or(ApiError::Unauthorized)?;
-    header
-        .strip_prefix("Bearer ")
-        .map(str::to_string)
-        .ok_or(ApiError::Unauthorized)
+    let (scheme, token) = header.split_once(' ').ok_or(ApiError::Unauthorized)?;
+    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+        return Err(ApiError::Unauthorized);
+    }
+    Ok(token.to_string())
 }
 
 impl FromRequestParts<AppState> for Auth {
@@ -102,7 +103,7 @@ impl FromRequestParts<AppState> for Auth {
             let id: i64 = id.parse().map_err(|_| ApiError::Unauthorized)?;
             // User sessions must still exist and be active server side,
             // so logout actually invalidates the token.
-            if !session::is_active(&state.pool, jti).await? {
+            if !session::is_active(&state.pool, jti, id).await? {
                 return Err(ApiError::Unauthorized);
             }
             Subject::User(id)

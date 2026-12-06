@@ -55,9 +55,10 @@ impl SmtpMailer {
 #[async_trait]
 impl Mailer for SmtpMailer {
     async fn send_password_reset(&self, to: &str, link: &str) -> Result<(), ApiError> {
-        let to_mailbox: Mailbox = to
-            .parse()
-            .map_err(|_| ApiError::BadRequest(format!("invalid recipient address: {to}")))?;
+        let to_mailbox: Mailbox = to.parse().map_err(|err| {
+            tracing::error!(error = %err, "invalid recipient address");
+            ApiError::Internal
+        })?;
         let message = Message::builder()
             .from(self.from.clone())
             .to(to_mailbox)
@@ -82,7 +83,10 @@ pub fn mailer_from_config(config: &Config) -> Box<dyn Mailer> {
     if config.smtp_host.is_some() {
         match SmtpMailer::from_config(config) {
             Ok(mailer) => Box::new(mailer),
-            Err(_) => Box::new(LogMailer),
+            Err(_) => {
+                tracing::warn!("falling back to log mailer because SMTP configuration failed");
+                Box::new(LogMailer)
+            }
         }
     } else {
         Box::new(LogMailer)

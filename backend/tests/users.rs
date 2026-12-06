@@ -21,6 +21,8 @@ fn test_config() -> Config {
     let dir = std::env::temp_dir().join(format!("hypertube-test-{}", uuid::Uuid::new_v4()));
     Config {
         storage_path: dir.to_string_lossy().to_string(),
+        oauth_client_id: Some("test-client".to_string()),
+        oauth_client_secret: Some("test-secret".to_string()),
         ..Config::default()
     }
 }
@@ -235,7 +237,7 @@ async fn users_endpoints(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
-    // Client token can read but not modify.
+    // Another user cannot modify Alice's profile.
     let res = call(
         &app,
         json_req(
@@ -247,6 +249,107 @@ async fn users_endpoints(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Client-credentials token can read public profiles, but cannot access /users/me or PATCH.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/oauth/token",
+            None,
+            serde_json::json!({
+                "grant_type": "client_credentials",
+                "client_id": "test-client",
+                "client_secret": "test-secret"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let client_token = body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let res = call(
+        &app,
+        get(&format!("/users/{alice_id}"), Some(&client_token)),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(body_json(res).await.get("email").is_none());
+
+    let res = call(&app, get("/users/me", Some(&client_token))).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    let res = call(
+        &app,
+        json_req(
+            "PATCH",
+            &format!("/users/{alice_id}"),
+            Some(&client_token),
+            serde_json::json!({"first_name": "X"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Malicious picture_url and HTML/blank display names are rejected with 422.
+    for payload in [
+        serde_json::json!({"picture_url": "javascript:alert(1)"}),
+        serde_json::json!({"picture_url": "data:text/html,<script>alert(1)</script>"}),
+        serde_json::json!({"first_name": "   "}),
+        serde_json::json!({"first_name": "<script>alert(1)</script>"}),
+    ] {
+        let res = call(
+            &app,
+            json_req(
+                "PATCH",
+                &format!("/users/{alice_id}"),
+                Some(&token_a),
+                payload,
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // page=0 is rejected with 400 JSON.
+    let res = call(&app, get("/users?page=0", Some(&token_a))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["code"], "bad_request");
+
+    // Failed password update (409 conflict on username) must NOT revoke other sessions.
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/login",
+            None,
+            serde_json::json!({"username": "alice", "password": "Str0ngPass"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let second_session = body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let res = call(
+        &app,
+        json_req(
+            "PATCH",
+            &format!("/users/{alice_id}"),
+            Some(&token_a),
+            serde_json::json!({"username": "bob", "password": "N3wPassw0rd"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+
+    let res = call(&app, get("/users/me", Some(&second_session))).await;
+    assert_eq!(res.status(), StatusCode::OK);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -316,6 +419,25 @@ async fn picture_upload_validation_and_serving(pool: PgPool) {
         .unwrap();
     let res = call(&app, req).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Another user cannot hijack Carol's uploaded picture path via PATCH to delete it.
+    let token_other = register_and_login(&app, "dave").await;
+    let dave = body_json(call(&app, get("/users/me", Some(&token_other))).await).await;
+    let dave_id = dave["id"].as_i64().unwrap();
+    let res = call(
+        &app,
+        json_req(
+            "PATCH",
+            &format!("/users/{dave_id}"),
+            Some(&token_other),
+            serde_json::json!({"picture_url": url}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // Carol's file is still served.
+    let res = call(&app, get(&url, None)).await;
+    assert_eq!(res.status(), StatusCode::OK);
 
     // DELETE removes it.
     let req = Request::builder()

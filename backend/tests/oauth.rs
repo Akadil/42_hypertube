@@ -109,6 +109,21 @@ async fn oauth_callback_rejects_unknown_state(pool: PgPool) {
     let app = app(pool);
     let res = call(&app, get("/auth/oauth/42/callback?code=abc&state=nope")).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["code"], "bad_request");
+
+    // NUL byte in state must return 400 JSON, never a Postgres 500.
+    let res = call(&app, get("/auth/oauth/42/callback?code=abc&state=no%00pe")).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["code"], "bad_request");
+
+    // Missing query parameters must return 400 JSON, not plain text.
+    let res = call(&app, get("/auth/oauth/42/callback")).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_json(res).await["code"], "bad_request");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -129,6 +144,18 @@ async fn oauth_token_client_credentials(pool: PgPool) {
     assert_eq!(json["token_type"], "Bearer");
     assert!(json["expires_in"].as_i64().unwrap() > 0);
     let client_token = json["access_token"].as_str().unwrap().to_string();
+
+    // Case-insensitive form Content-Type works per RFC 9110.
+    let form_mixed_case = Request::builder()
+        .method("POST")
+        .uri("/oauth/token")
+        .header(header::CONTENT_TYPE, "Application/X-WWW-Form-URLencoded")
+        .body(Body::from(
+            "grant_type=client_credentials&client_id=test-client&client_secret=test-secret",
+        ))
+        .unwrap();
+    let res = call(&app, form_mixed_case).await;
+    assert_eq!(res.status(), StatusCode::OK);
 
     // JSON body works too.
     let json_req = Request::builder()

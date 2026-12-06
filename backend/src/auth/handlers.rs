@@ -12,21 +12,22 @@ use crate::{
         password, session, token, validate,
     },
     error::{ApiError, ApiResult, FieldError},
+    extract::ApiJson,
     state::AppState,
     users::{dto::UserResponse, model::NewUser, repo},
 };
 
 /// Rate limit for login and password reset requests: 5 per minute per
-/// client IP and account name.
+/// action, client IP and account name.
 const AUTH_RATE_LIMIT: u32 = 5;
 const AUTH_RATE_WINDOW_SECS: u64 = 60;
 
-fn rate_limit_key(peer: PeerIp, account: &str) -> String {
+fn rate_limit_key(action: &str, peer: PeerIp, account: &str) -> String {
     let ip = peer
         .0
         .map(|ip| ip.to_string())
         .unwrap_or_else(|| "?".to_string());
-    format!("{ip}:{account}")
+    format!("{action}:{ip}:{account}")
 }
 
 fn check_rate_limit(state: &AppState, key: String) -> Result<(), ApiError> {
@@ -55,6 +56,20 @@ fn validate_register(req: &RegisterRequest) -> Result<(), ApiError> {
             errors.push(FieldError {
                 field: field.to_string(),
                 message: "must not contain control characters".to_string(),
+            });
+        }
+    }
+    for (field, value) in [
+        ("first_name", &req.first_name),
+        ("last_name", &req.last_name),
+    ] {
+        if validate::no_control_chars(value) && !validate::valid_display_name(value) {
+            errors.push(FieldError {
+                field: field.to_string(),
+                message: format!(
+                    "{field} must be non-blank, at most {} characters and contain no HTML tags",
+                    validate::NAME_MAX
+                ),
             });
         }
     }
@@ -91,16 +106,16 @@ fn validate_register(req: &RegisterRequest) -> Result<(), ApiError> {
 
 pub async fn register(
     State(state): State<AppState>,
-    Json(req): Json<RegisterRequest>,
+    ApiJson(req): ApiJson<RegisterRequest>,
 ) -> ApiResult<(StatusCode, Json<UserResponse>)> {
     validate_register(&req)?;
-    let password_hash = password::hash_password(&req.password)?;
+    let password_hash = password::hash_password_async(req.password).await?;
     let new_user = NewUser {
-        email: req.email,
+        email: req.email.trim().to_ascii_lowercase(),
         username: req.username,
         password_hash: Some(password_hash),
-        first_name: req.first_name,
-        last_name: req.last_name,
+        first_name: req.first_name.trim().to_string(),
+        last_name: req.last_name.trim().to_string(),
         language: req.language.unwrap_or_else(|| "en".to_string()),
     };
     let user = repo::create(&state.pool, &new_user).await.map_err(|err| {
@@ -116,24 +131,28 @@ pub async fn register(
 pub async fn login(
     State(state): State<AppState>,
     peer: PeerIp,
-    Json(req): Json<LoginRequest>,
+    ApiJson(req): ApiJson<LoginRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
     // Login documents 400 (not 422) for malformed bodies.
-    if req.username.is_empty() || req.password.is_empty() {
+    if req.username.is_empty()
+        || req.password.is_empty()
+        || !validate::no_control_chars(&req.username)
+    {
         return Err(ApiError::BadRequest(
             "username and password are required".to_string(),
         ));
     }
-    check_rate_limit(&state, rate_limit_key(peer, &req.username))?;
+    check_rate_limit(&state, rate_limit_key("login", peer, &req.username))?;
 
-    let user = repo::by_username(&state.pool, &req.username)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
-    let hash = user
-        .password_hash
-        .as_deref()
-        .ok_or(ApiError::Unauthorized)?;
-    if !password::verify_password(hash, &req.password) {
+    let Some(user) = repo::by_username(&state.pool, &req.username).await? else {
+        password::verify_dummy_async(req.password).await;
+        return Err(ApiError::Unauthorized);
+    };
+    let Some(hash) = user.password_hash.clone() else {
+        password::verify_dummy_async(req.password).await;
+        return Err(ApiError::Unauthorized);
+    };
+    if !password::verify_password_async(hash, req.password).await? {
         return Err(ApiError::Unauthorized);
     }
     let (token, expires_in) = issue_user_token(&state, user.id).await?;
@@ -166,12 +185,25 @@ pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> ApiResult<
 pub async fn forgot_password(
     State(state): State<AppState>,
     peer: PeerIp,
-    Json(req): Json<ForgotPasswordRequest>,
+    ApiJson(req): ApiJson<ForgotPasswordRequest>,
 ) -> ApiResult<StatusCode> {
-    validate::field_errors(&req).map_err(ApiError::validation)?;
-    check_rate_limit(&state, rate_limit_key(peer, &req.email))?;
+    let mut errors = validate::field_errors(&req).err().unwrap_or_default();
+    if !validate::no_control_chars(&req.email) {
+        errors.push(FieldError {
+            field: "email".to_string(),
+            message: "must not contain control characters".to_string(),
+        });
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::validation(errors));
+    }
+    let email = req.email.trim().to_ascii_lowercase();
+    check_rate_limit(&state, rate_limit_key("forgot", peer, &email))?;
 
-    if let Some(user) = repo::by_email(&state.pool, &req.email).await? {
+    if let Some(user) = repo::by_email(&state.pool, &email).await? {
+        sqlx::query("DELETE FROM password_reset_tokens WHERE expires_at < now()")
+            .execute(&state.pool)
+            .await?;
         let raw_token = Uuid::new_v4().to_string();
         let token_hash = format!("{:x}", Sha256::digest(raw_token.as_bytes()));
         let expires_at =
@@ -184,10 +216,8 @@ pub async fn forgot_password(
         .bind(expires_at)
         .execute(&state.pool)
         .await?;
-        let link = format!(
-            "{}/reset-password?token={raw_token}",
-            state.config.app_base_url
-        );
+        let base_url = state.config.app_base_url.trim_end_matches('/');
+        let link = format!("{base_url}/reset-password?token={raw_token}");
         state.mailer.send_password_reset(&user.email, &link).await?;
     }
     Ok(StatusCode::ACCEPTED)
@@ -195,9 +225,15 @@ pub async fn forgot_password(
 
 pub async fn reset_password(
     State(state): State<AppState>,
-    Json(req): Json<ResetPasswordRequest>,
+    ApiJson(req): ApiJson<ResetPasswordRequest>,
 ) -> ApiResult<StatusCode> {
     let mut errors = validate::field_errors(&req).err().unwrap_or_default();
+    if !validate::no_control_chars(&req.password) {
+        errors.push(FieldError {
+            field: "password".to_string(),
+            message: "must not contain control characters".to_string(),
+        });
+    }
     for problem in validate::password_problems(&req.password) {
         errors.push(FieldError {
             field: "password".to_string(),
@@ -209,28 +245,39 @@ pub async fn reset_password(
     }
 
     let token_hash = format!("{:x}", Sha256::digest(req.token.as_bytes()));
-    let row: Option<(i64,)> = sqlx::query_as(
+    // Pre-check before spending Argon2 work on bogus tokens.
+    let valid: Option<(i64,)> = sqlx::query_as(
         "SELECT user_id FROM password_reset_tokens
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
     )
     .bind(&token_hash)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((user_id,)) = row else {
+    if valid.is_none() {
+        return Err(ApiError::BadRequest("invalid or expired token".to_string()));
+    }
+
+    let password_hash = password::hash_password_async(req.password).await?;
+
+    // Atomically consume the token, update the password and drop all sessions.
+    let mut tx = state.pool.begin().await?;
+    let consumed: Option<(i64,)> = sqlx::query_as(
+        "UPDATE password_reset_tokens SET used_at = now()
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+         RETURNING user_id",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((user_id,)) = consumed else {
         return Err(ApiError::BadRequest("invalid or expired token".to_string()));
     };
-
-    let password_hash = password::hash_password(&req.password)?;
     sqlx::query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2")
         .bind(&password_hash)
         .bind(user_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE password_reset_tokens SET used_at = now() WHERE token_hash = $1")
-        .bind(&token_hash)
-        .execute(&state.pool)
-        .await?;
-    // All existing sessions are dropped when the password changes.
-    session::revoke_all_for_user(&state.pool, user_id).await?;
+    session::revoke_all_for_user(&mut *tx, user_id).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::users::model::User;
+use crate::{error::ApiError, users::model::User};
 
 /// List entry for GET /users, matching the `UserSummary` schema.
 #[derive(Debug, Serialize)]
@@ -58,21 +58,24 @@ impl UserResponse {
     }
 }
 
+/// Response body of PUT /users/{id}/picture.
+#[derive(Debug, Serialize)]
+pub struct PictureResponse {
+    pub picture_url: String,
+}
+
 /// PATCH /users/{id} body. Every field is optional, at least one required.
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Deserialize, Validate)]
 pub struct UserUpdate {
-    #[validate(length(min = 3, max = 32))]
     pub username: Option<String>,
     #[validate(email)]
     pub email: Option<String>,
-    #[validate(length(min = 8, max = 128))]
     pub password: Option<String>,
     pub picture_url: Option<String>,
     #[validate(length(min = 1, max = 64))]
     pub first_name: Option<String>,
     #[validate(length(min = 1, max = 64))]
     pub last_name: Option<String>,
-    #[validate(length(min = 2, max = 2))]
     pub language: Option<String>,
 }
 
@@ -108,6 +111,18 @@ fn default_limit() -> u32 {
 pub const MAX_PAGE_LIMIT: u32 = 100;
 
 impl PageQuery {
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if self.page == 0 {
+            return Err(ApiError::BadRequest("page must be at least 1".to_string()));
+        }
+        if self.limit == 0 || self.limit > MAX_PAGE_LIMIT {
+            return Err(ApiError::BadRequest(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn offset(&self) -> i64 {
         (self.page.max(1) - 1) as i64 * self.limit as i64
     }
