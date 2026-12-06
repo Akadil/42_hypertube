@@ -1,0 +1,12 @@
+{
+  "movie": {
+    "empty": "No movies found.",
+    "error": "Could not load movies.",
+    "retry": "Retry",
+    "watched": "Watched",
+    "unwatched": "Not watched yet",
+    "noCover": "No cover",
+    "loadingMore": "Loading more…",
+    "end": "You have reached the end."
+  }
+}

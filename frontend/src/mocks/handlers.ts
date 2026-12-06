@@ -1,6 +1,6 @@
 import { delay, http, HttpResponse, type StrictRequest } from 'msw'
-import { API_BASE_URL as BASE, CSRF_COOKIE, CSRF_HEADER } from '../api/config'
-import { readCookie } from '../lib/cookies'
+import { API_BASE_URL as BASE, CSRF_COOKIE, CSRF_HEADER } from '@/shared/api'
+import { readCookie } from '@/shared/lib'
 import { comments, movies, users, watched, type MockUser } from './data'
 
 /** Simulated network latency for the movie list, so loading states are visible. */

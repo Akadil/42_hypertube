@@ -1,0 +1,26 @@
+{
+  "auth": {
+    "loginTitle": "Connexion",
+    "registerTitle": "Créer un compte",
+    "forgotTitle": "Mot de passe oublié ?",
+    "forgotHelp": "Saisissez votre email, nous vous enverrons un lien de réinitialisation.",
+    "forgotSent": "Si cet email existe, un lien de réinitialisation a été envoyé.",
+    "resetTitle": "Choisissez un nouveau mot de passe",
+    "resetDone": "Mot de passe mis à jour. Vous pouvez vous connecter.",
+    "username": "Nom d'utilisateur",
+    "email": "Email",
+    "firstName": "Prénom",
+    "lastName": "Nom",
+    "password": "Mot de passe",
+    "newPassword": "Nouveau mot de passe",
+    "forgotLink": "Mot de passe oublié ?",
+    "noAccount": "Pas encore de compte ?",
+    "haveAccount": "Déjà inscrit ?",
+    "sendLink": "Envoyer le lien",
+    "continueWith": "Continuer avec {{provider}}",
+    "oauthFailed": "La connexion via le fournisseur a échoué. Veuillez réessayer.",
+    "invalidCredentials": "Nom d'utilisateur ou mot de passe invalide.",
+    "tooManyAttempts": "Trop de tentatives. Patientez un instant puis réessayez.",
+    "logout": "Déconnexion"
+  }
+}

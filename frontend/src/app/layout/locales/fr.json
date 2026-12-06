@@ -1,0 +1,11 @@
+{
+  "nav": {
+    "library": "Bibliothèque",
+    "profile": "Mon profil",
+    "login": "Connexion",
+    "register": "Inscription"
+  },
+  "footer": {
+    "rights": "Hypertube — contenu légalement distribuable uniquement."
+  }
+}

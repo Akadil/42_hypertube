@@ -1,4 +1,4 @@
-import type { Schemas } from '../api/client'
+import type { Schemas } from '@/shared/api'
 
 export type MockUser = Schemas['User'] & {
   id: number

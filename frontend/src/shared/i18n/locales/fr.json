@@ -1,0 +1,22 @@
+{
+  "common": {
+    "loading": "Chargement…",
+    "submit": "Envoyer",
+    "language": "Langue",
+    "or": "ou"
+  },
+  "validation": {
+    "required": "Ce champ est obligatoire.",
+    "email": "Saisissez une adresse email valide.",
+    "username": "3 à 32 caractères : lettres, chiffres, _ . -",
+    "password": "8 caractères minimum, avec majuscule, minuscule et chiffre.",
+    "tooLong": "Trop long."
+  },
+  "errors": {
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "notFound": "Page introuvable."
+  },
+  "placeholder": {
+    "soon": "Bientôt disponible."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "common": {
+    "loading": "Loading…",
+    "submit": "Submit",
+    "language": "Language",
+    "or": "or"
+  },
+  "validation": {
+    "required": "This field is required.",
+    "email": "Enter a valid email address.",
+    "username": "3–32 characters: letters, digits, _ . -",
+    "password": "At least 8 characters, with upper-case, lower-case and a digit.",
+    "tooLong": "Too long."
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "notFound": "Page not found."
+  },
+  "placeholder": {
+    "soon": "Coming soon."
+  }
+}

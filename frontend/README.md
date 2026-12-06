@@ -47,20 +47,47 @@ Client side of Hypertube: a responsive web app to register, browse/search legall
 - [x] Logout destroys the session server-side and clears client state/cache
 - [ ] No credentials or API keys committed
 
-## Suggested layout
+## Architecture (Feature-Sliced Design)
+
+Code is organised by **feature**, not by file type, in layers that may only depend downwards:
+
 ```
-frontend/
-├── README.md
-├── .env.example
-├── public/
-└── src/
-    ├── components/     # Header, Footer, Thumbnail, Player, CommentList, forms…
-    ├── pages/          # Login, Register, Reset, Library, Movie, Profile, UserProfile
-    ├── services/       # API client (auth, users, movies, comments)
-    ├── i18n/           # translations (default: en)
-    ├── hooks/ or store/
-    └── styles/         # responsive styles (mobile-first)
+app  →  pages  →  features  →  entities  →  shared
 ```
+
+```
+src/
+├── app/                 # wiring only: providers, router + guards, layout, i18n assembly, entry (main.tsx)
+├── pages/               # one slice per route; composes features/entities, owns no business logic
+│   └── login/ register/ forgot-password/ reset-password/ library/ movie/ profile/ user-profile/ not-found/
+├── features/            # user actions with a purpose
+│   ├── auth/            #   login / register / forgot / reset forms, OAuth buttons, logout
+│   ├── movie-search/    #   search box, sort + filter bar, URL-synced filter state
+│   ├── edit-profile/    #   profile form, picture upload
+│   └── change-language/ #   language switcher
+├── entities/            # business objects: data + how they look
+│   ├── user/            #   types, API, session (AuthProvider / useAuth), Avatar
+│   └── movie/           #   types, API, infinite-list query, MovieCard
+├── shared/              # no business knowledge
+│   ├── api/ ui/ lib/ i18n/   # fetch client + generated types, form controls, helpers, i18n core
+└── mocks/               # dev-only fake API (MSW), outside the app layers
+```
+
+A slice is a folder with an `index.ts` (its **public API**) and optional segments:
+`ui/` components, `model/` hooks + state + types, `api/` requests, `lib/` helpers, `locales/` its translations.
+
+### Rules (enforced by `npm run lint:arch`)
+1. A layer imports only from layers **below** it (`features` may use `entities` and `shared`, never `pages`).
+2. Slices of the same layer **never import each other** (`features/auth` ↛ `features/edit-profile`).
+   Shared needs? Move the piece down a layer.
+3. Import another slice only through its **public API**: `@/entities/user` ✅, `@/entities/user/ui/Avatar` ❌.
+4. Inside a slice use relative imports; across slices use the `@/` alias (= `src/`).
+5. Each slice owns its **translations** (`locales/en.json`, `fr.json`, exported as `locales`); `app/i18n.ts` merges
+   them and fails fast on duplicate namespaces. Shared strings (`common`, `validation`, `errors`) live in `shared/i18n`.
+6. Pages are lazy-loaded (one chunk per route) in `app/router/AppRouter.tsx`.
+
+**Adding a feature:** create `features/<name>/{ui,model,api,locales}/` + `index.ts`, export only what pages need, register
+its `locales` in `app/i18n.ts`, compose it in a page. The lint fails if a rule is broken.
 
 ## Backend contract
 The frontend consumes the backend REST API (see [../backend/README.md](../backend/README.md)): `/oauth/token`, `/users`, `/users/:id`, `/movies`, `/movies/:id`, `/comments`, `/comments/:id`, `/movies/:id/comments`, plus the auth, search and streaming endpoints.
@@ -83,8 +110,9 @@ Stack: React 19 + Vite + TypeScript + Tailwind CSS 4, react-router, react-i18nex
 cp .env.example .env     # git-ignored
 npm install
 npm run dev              # http://localhost:5173, /api is proxied to VITE_API_PROXY_TARGET
-npm run gen:api          # regenerate src/api/schema.d.ts from ../openapi.yaml
-npm run build && npm run lint
+npm run gen:api          # regenerate src/shared/api/schema.d.ts from ../openapi.yaml
+npm run lint             # oxlint (code) + eslint-plugin-boundaries (architecture)
+npm run build
 docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
 ```
 
@@ -95,7 +123,7 @@ The browser never handles a credential. Full spec: *Authentication* section of [
   (`HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`). JavaScript cannot read it, so XSS cannot steal it,
   and `<video>` / `<track>` requests are authenticated automatically.
 - **CSRF (double-submit cookie):** the server also sets a readable `csrf_token` cookie; the API client
-  ([src/api/client.ts](src/api/client.ts)) copies it into `X-CSRF-Token` on POST / PUT / PATCH / DELETE.
+  ([src/shared/api/client.ts](src/shared/api/client.ts)) copies it into `X-CSRF-Token` on POST / PUT / PATCH / DELETE.
 - **Session check:** on load the app calls `GET /users/me`; 401 means logged out. A 401 on any later call
   clears the user and cached data, and the route guard sends them to `/login` (then back where they were).
 - **Omniauth:** full-page navigation to `/api/auth/oauth/{provider}`. The backend redirects to `/` with the
@@ -108,7 +136,7 @@ The browser never handles a credential. Full spec: *Authentication* section of [
 ```bash
 npm run dev:mock     # or set VITE_USE_MOCKS=true in .env
 ```
-Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`).
+Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`, development builds only — not included in production bundles).
 The mock emulates the session with a *normal* cookie (a page script cannot create HttpOnly cookies) and enforces
 the same CSRF rule as the real backend. Omniauth buttons need the real backend (MSW does not intercept page navigations). Log in with
 `demo` / `Password1` (also `alice`, `bob`). Data resets on page reload. Dev only — never enabled in production builds unless the flag is set.

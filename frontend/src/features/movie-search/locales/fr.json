@@ -1,0 +1,22 @@
+{
+  "movieSearch": {
+    "search": "Rechercher un film…",
+    "sort": "Trier par",
+    "order": "Ordre",
+    "asc": "Croissant",
+    "desc": "Décroissant",
+    "genre": "Genre",
+    "allGenres": "Tous les genres",
+    "yearFrom": "Année min",
+    "yearTo": "Année max",
+    "ratingMin": "Note min",
+    "reset": "Réinitialiser",
+    "sortOptions": {
+      "name": "Nom",
+      "popularity": "Popularité",
+      "rating": "Note",
+      "year": "Année",
+      "genre": "Genre"
+    }
+  }
+}
