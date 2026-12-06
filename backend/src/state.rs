@@ -6,6 +6,7 @@ use crate::{
     auth::{mailer::Mailer, rate_limit::RateLimiter},
     config::Config,
     movies::{metadata::MetadataProvider, sources::TorrentSource},
+    streaming::downloads::Downloads,
 };
 
 /// Shared state injected into every handler.
@@ -19,4 +20,6 @@ pub struct AppState {
     pub sources: Vec<Arc<dyn TorrentSource>>,
     /// OMDb/TMDb enrichment provider, when an API key is configured.
     pub metadata: Option<Arc<dyn MetadataProvider>>,
+    /// Running torrent downloads, keyed by movie id.
+    pub downloads: Arc<Downloads>,
 }

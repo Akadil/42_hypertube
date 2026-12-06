@@ -13,6 +13,7 @@ use crate::{
         sources::{ArchiveOrg, LegitTorrents},
     },
     state::AppState,
+    streaming::downloads::Downloads,
 };
 
 #[derive(Debug, Error)]
@@ -52,6 +53,7 @@ pub async fn run() -> Result<(), StartupError> {
             Arc::new(LegitTorrents::new()),
         ],
         metadata: provider_from_config(&config).map(Arc::from),
+        downloads: Arc::new(Downloads::new()),
         config: Arc::new(config.clone()),
     };
     // Storage layout: <storage_path>/{movies,torrents,pictures}.

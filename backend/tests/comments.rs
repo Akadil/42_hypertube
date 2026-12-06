@@ -27,6 +27,7 @@ fn app(pool: PgPool) -> Router {
         rate_limiter: Arc::new(RateLimiter::new()),
         sources: vec![],
         metadata: None,
+        downloads: std::sync::Arc::new(hypertube::streaming::downloads::Downloads::new()),
     })
 }
 
