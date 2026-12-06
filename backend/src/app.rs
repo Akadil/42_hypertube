@@ -16,7 +16,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use crate::{api, auth, error::ApiError, movies, routes::health, state::AppState, users};
+use crate::{api, auth, comments, error::ApiError, movies, routes::health, state::AppState, users};
 
 /// Maximum accepted request body. Also the cap for profile picture uploads.
 const BODY_LIMIT_BYTES: usize = 10 * 1024 * 1024;
@@ -49,6 +49,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(api::routes())
         .merge(users::routes())
         .merge(movies::routes())
+        .merge(comments::routes())
         .nest_service("/pictures", ServeDir::new(pictures_dir))
         .fallback(not_found)
         .with_state(state)

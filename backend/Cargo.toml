@@ -13,6 +13,7 @@ name = "hypertube"
 path = "src/main.rs"
 
 [dependencies]
+ammonia = "4"
 argon2 = "0.5"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart"] }
