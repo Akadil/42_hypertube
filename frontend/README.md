@@ -49,47 +49,10 @@ Client side of Hypertube: a responsive web app to register, browse/search legall
 - [x] Error boundary: a render crash shows a recovery screen, not a blank page
 - [ ] No credentials or API keys committed
 
-## Architecture (Feature-Sliced Design)
+## Architecture
 
-Code is organised by **feature**, not by file type, in layers that may only depend downwards:
-
-```
-app  →  pages  →  features  →  entities  →  shared
-```
-
-```
-src/
-├── app/                 # wiring only: providers, router + guards, layout, i18n assembly, entry (main.tsx)
-├── pages/               # one slice per route; composes features/entities, owns no business logic
-│   └── login/ register/ forgot-password/ reset-password/ library/ movie/ profile/ user-profile/ not-found/
-├── features/            # user actions with a purpose
-│   ├── auth/            #   login / register / forgot / reset forms, OAuth buttons, logout
-│   ├── movie-search/    #   search box, sort + filter bar, URL-synced filter state
-│   ├── edit-profile/    #   profile form, picture upload
-│   └── change-language/ #   language switcher
-├── entities/            # business objects: data + how they look
-│   ├── user/            #   types, API, session (AuthProvider / useAuth), Avatar
-│   └── movie/           #   types, API, infinite-list query, MovieCard
-├── shared/              # no business knowledge
-│   ├── api/ ui/ lib/ i18n/   # fetch client + generated types, form controls, helpers, i18n core
-└── mocks/               # dev-only fake API (MSW), outside the app layers
-```
-
-A slice is a folder with an `index.ts` (its **public API**) and optional segments:
-`ui/` components, `model/` hooks + state + types, `api/` requests, `lib/` helpers, `locales/` its translations.
-
-### Rules (enforced by `npm run lint:arch`)
-1. A layer imports only from layers **below** it (`features` may use `entities` and `shared`, never `pages`).
-2. Slices of the same layer **never import each other** (`features/auth` ↛ `features/edit-profile`).
-   Shared needs? Move the piece down a layer.
-3. Import another slice only through its **public API**: `@/entities/user` ✅, `@/entities/user/ui/Avatar` ❌.
-4. Inside a slice use relative imports; across slices use the `@/` alias (= `src/`).
-5. Each slice owns its **translations** (`locales/en.json`, `fr.json`, exported as `locales`); `app/i18n.ts` merges
-   them and fails fast on duplicate namespaces. Shared strings (`common`, `validation`, `errors`) live in `shared/i18n`.
-6. Pages are lazy-loaded (one chunk per route) in `app/router/AppRouter.tsx`.
-
-**Adding a feature:** create `features/<name>/{ui,model,api,locales}/` + `index.ts`, export only what pages need, register
-its `locales` in `app/i18n.ts`, compose it in a page. The lint fails if a rule is broken.
+Feature-Sliced Design: `app → pages → features → entities → shared`, enforced by `npm run lint:arch`.
+See [docs/architecture.md](docs/architecture.md) for the structure, the import rules and how to add a feature.
 
 ## Backend contract
 The frontend consumes the backend REST API (see [../backend/README.md](../backend/README.md)): `/oauth/token`, `/users`, `/users/:id`, `/movies`, `/movies/:id`, `/comments`, `/comments/:id`, `/movies/:id/comments`, plus the auth, search and streaming endpoints.
@@ -120,43 +83,14 @@ npm run check            # lint + test + build: run before every push / in CI
 docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
 ```
 
-### Auth contract with the backend
-The browser never handles a credential. Full spec: *Authentication* section of [../openapi.yaml](../openapi.yaml).
+## More documentation
 
-- **Session cookie:** login, register and the Omniauth callback set `hypertube_session`
-  (`HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`). JavaScript cannot read it, so XSS cannot steal it,
-  and `<video>` / `<track>` requests are authenticated automatically.
-- **CSRF (double-submit cookie):** the server also sets a readable `csrf_token` cookie; the API client
-  ([src/shared/api/client.ts](src/shared/api/client.ts)) copies it into `X-CSRF-Token` on POST / PUT / PATCH / DELETE.
-- **Session check:** on load the app calls `GET /users/me`; 401 means logged out. A 401 on any later call
-  clears the user and cached data, and the route guard sends them to `/login` (then back where they were).
-- **Omniauth:** full-page navigation to `/api/auth/oauth/{provider}`. The backend redirects to `/` with the
-  cookies set, or to `/login?error=oauth` on failure. No token ever appears in a URL.
-- **Same origin:** the frontend and API are served from one origin (Vite proxy in dev, nginx in prod), so
-  no CORS or cross-site cookies are involved.
-- **Third-party API clients** use `POST /oauth/token` + `Authorization: Bearer`; the web app does not.
-
-### Testing
-Vitest + Testing Library + jsdom. Tests live **next to the code** (`Thing.test.ts(x)`), run against the real
-providers with `fetch` stubbed by `mockApi` ([src/test/api.ts](src/test/api.ts)), and assert what users read
-(real English translations are loaded in [src/test/setup.ts](src/test/setup.ts)). What is covered:
-API client (CSRF header, 401 handling, error mapping), session lifecycle, route guards, login form states, open-redirect
-protection, form validation rules, debounce, movie card, filter parsing, error boundary, and that **English and French
-have identical translation keys**. Add a test with every behaviour you add; `renderApp` ([src/test/render.tsx](src/test/render.tsx))
-gives you the providers.
-
-### Production hardening (nginx)
-[nginx.conf](nginx.conf) + [security-headers.conf](security-headers.conf) ship with the Docker image: strict CSP
-(`default-src 'self'`, no inline scripts, `object-src 'none'`, `frame-ancestors 'none'`), `nosniff`, referrer and
-permissions policies, COOP/CORP, hashed assets cached immutably, `index.html` never cached, `server_tokens off`.
-HSTS is deliberately **not** set here: enable it where TLS terminates. If you add an external image host, analytics or
-fonts, allow it explicitly in the CSP. The Vite dev server is not covered by the CSP (it needs inline scripts for hot reload).
-
-### Running without the backend (mock mode)
-```bash
-npm run dev:mock     # or set VITE_USE_MOCKS=true in .env
-```
-Serves the whole API from in-memory fake data via Mock Service Worker (`src/mocks/`, development builds only — not included in production bundles).
-The mock emulates the session with a *normal* cookie (a page script cannot create HttpOnly cookies) and enforces
-the same CSRF rule as the real backend. Omniauth buttons need the real backend (MSW does not intercept page navigations). Log in with
-`demo` / `Password1` (also `alice`, `bob`). Data resets on page reload. Dev only — never enabled in production builds unless the flag is set.
+| | |
+|---|---|
+| [docs/auth.md](docs/auth.md) | HttpOnly cookie session + CSRF; the browser never handles a credential |
+| [docs/backend-expectations.md](docs/backend-expectations.md) | What the frontend assumes the backend does |
+| [docs/testing.md](docs/testing.md) | Test conventions and helpers |
+| [docs/mock-mode.md](docs/mock-mode.md) | Run without a backend (`npm run dev:mock`, log in `demo` / `Password1`) |
+| [docs/deployment.md](docs/deployment.md) | Docker, nginx, CSP and security headers |
+| [docs/roadmap.md](docs/roadmap.md) | Status, next steps, open decisions |
+| [AGENT.md](AGENT.md) | Entry point for AI coding agents (+ [.agent/](.agent/)) |
