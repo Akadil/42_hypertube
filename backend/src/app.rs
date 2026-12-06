@@ -1,18 +1,15 @@
 use std::time::Duration;
 
 use axum::{
-    Router,
     extract::DefaultBodyLimit,
-    http::{Method, StatusCode, header},
+    http::{header, Method, StatusCode},
     response::IntoResponse,
     routing::get,
+    Router,
 };
 use tower::ServiceBuilder;
 use tower_http::{
-    catch_panic::CatchPanicLayer,
-    cors::CorsLayer,
-    services::ServeDir,
-    timeout::TimeoutLayer,
+    catch_panic::CatchPanicLayer, cors::CorsLayer, services::ServeDir, timeout::TimeoutLayer,
     trace::TraceLayer,
 };
 
@@ -58,13 +55,13 @@ pub fn build_app(state: AppState) -> Router {
                 .layer(TraceLayer::new_for_http())
                 .layer(CatchPanicLayer::custom(
                     |payload: Box<dyn std::any::Any + Send + 'static>| {
-                    let message = payload
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                        .unwrap_or_else(|| "unknown panic payload".to_string());
-                    tracing::error!(panic = %message, "a handler panicked");
-                    ApiError::Internal.into_response()
+                        let message = payload
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "unknown panic payload".to_string());
+                        tracing::error!(panic = %message, "a handler panicked");
+                        ApiError::Internal.into_response()
                     },
                 ))
                 .layer(cors)

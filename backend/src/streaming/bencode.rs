@@ -82,7 +82,8 @@ fn decode_at(input: &[u8], pos: usize) -> Result<(Bencode, usize), BencodeError>
                 .position(|b| *b == b'e')
                 .map(|offset| pos + offset)
                 .ok_or(BencodeError::UnexpectedEof)?;
-            let text = std::str::from_utf8(&input[pos + 1..end]).map_err(|_| BencodeError::Invalid(pos))?;
+            let text = std::str::from_utf8(&input[pos + 1..end])
+                .map_err(|_| BencodeError::Invalid(pos))?;
             let value: i64 = text.parse().map_err(|_| BencodeError::Invalid(pos))?;
             Ok((Bencode::Int(value), end + 1))
         }
@@ -92,7 +93,8 @@ fn decode_at(input: &[u8], pos: usize) -> Result<(Bencode, usize), BencodeError>
                 .position(|b| *b == b':')
                 .map(|offset| pos + offset)
                 .ok_or(BencodeError::UnexpectedEof)?;
-            let len_text = std::str::from_utf8(&input[pos..colon]).map_err(|_| BencodeError::Invalid(pos))?;
+            let len_text =
+                std::str::from_utf8(&input[pos..colon]).map_err(|_| BencodeError::Invalid(pos))?;
             let len: usize = len_text.parse().map_err(|_| BencodeError::Invalid(pos))?;
             let start = colon + 1;
             let end = start + len;
@@ -184,12 +186,12 @@ mod tests {
         let mut info = BTreeMap::new();
         info.insert(b"name".to_vec(), Bencode::Bytes(b"movie.mkv".to_vec()));
         info.insert(b"piece length".to_vec(), Bencode::Int(262144));
-        info.insert(
-            b"pieces".to_vec(),
-            Bencode::Bytes(vec![0u8; 20 * 3]),
-        );
+        info.insert(b"pieces".to_vec(), Bencode::Bytes(vec![0u8; 20 * 3]));
         let mut root = BTreeMap::new();
-        root.insert(b"announce".to_vec(), Bencode::Bytes(b"http://tracker/announce".to_vec()));
+        root.insert(
+            b"announce".to_vec(),
+            Bencode::Bytes(b"http://tracker/announce".to_vec()),
+        );
         root.insert(b"info".to_vec(), Bencode::Dict(info));
         Bencode::Dict(root)
     }
@@ -209,10 +211,7 @@ mod tests {
             decode(b"5:hello").unwrap(),
             Bencode::Bytes(b"hello".to_vec())
         );
-        assert_eq!(
-            decode(b"le").unwrap(),
-            Bencode::List(vec![])
-        );
+        assert_eq!(decode(b"le").unwrap(), Bencode::List(vec![]));
     }
 
     #[test]

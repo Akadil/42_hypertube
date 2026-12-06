@@ -103,3 +103,32 @@ Only use sources providing royalty-free or legally distributable content (archiv
 - [ ] Comments
 - [ ] REST API + OAuth2, correct HTTP codes, unknown routes rejected
 - [ ] Security review (hashing, SQLi, XSS, uploads, secrets)
+
+## Run locally
+
+Prerequisites: a Rust toolchain, Postgres, and ffmpeg (only needed for on the fly transcoding and subtitle extraction).
+
+    cp .env.example .env    # then fill in the real values; .env is git-ignored
+    docker compose up -d db # or use any local Postgres
+    cargo run               # serves on http://127.0.0.1:3000 (PORT/HOST in .env)
+
+Run the tests (they create throwaway databases, so DATABASE_URL must point
+at a Postgres the user can create databases on):
+
+    DATABASE_URL=postgres://postgres@127.0.0.1:5432/hypertube cargo test
+
+## Code layout
+
+    src/main.rs, src/server.rs   boot: config, tracing, pool, migrations, serve
+    src/app.rs                   router, middleware layers, 404 fallback
+    src/error.rs                 ApiError -> {code, message} JSON responses
+    src/auth/                    register/login/logout, reset, OAuth 42 + GitHub, sessions, JWT
+    src/users/                   profiles, picture upload, REST routes
+    src/movies/                  external sources, OMDb/TMDb enrichment, search, watched
+    src/comments/                comments with output escaping
+    src/streaming/               torrent engine: bencode, wire protocol, tracker, disk, pieces
+    src/api/                     POST /oauth/token (client credentials)
+
+The REST contract is openapi.yaml at the repo root. All SQL goes through
+sqlx with bound parameters. Passwords are Argon2id hashes. User content is
+escaped on output (ammonia). Secrets live only in the git-ignored .env.

@@ -101,7 +101,9 @@ pub async fn search(
         }
     }
     if let Some(genre) = &query.genre {
-        qb.push(" AND ").push_bind(genre.clone()).push(" = ANY(m.genres)");
+        qb.push(" AND ")
+            .push_bind(genre.clone())
+            .push(" = ANY(m.genres)");
     }
     if let Some(from) = query.year_from {
         qb.push(" AND m.year >= ").push_bind(from);
@@ -132,11 +134,10 @@ pub async fn search(
 
 /// All distinct genres, for the filter dropdown.
 pub async fn genres(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT DISTINCT genre FROM movies, unnest(genres) AS genre ORDER BY genre",
-    )
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT DISTINCT genre FROM movies, unnest(genres) AS genre ORDER BY genre")
+            .fetch_all(pool)
+            .await?;
     Ok(rows.into_iter().map(|(genre,)| genre).collect())
 }
 
@@ -152,7 +153,11 @@ pub async fn set_watched(pool: &PgPool, user_id: i64, movie_id: &str) -> Result<
     Ok(())
 }
 
-pub async fn set_unwatched(pool: &PgPool, user_id: i64, movie_id: &str) -> Result<bool, sqlx::Error> {
+pub async fn set_unwatched(
+    pool: &PgPool,
+    user_id: i64,
+    movie_id: &str,
+) -> Result<bool, sqlx::Error> {
     let result = sqlx::query("DELETE FROM watched WHERE user_id = $1 AND movie_id = $2")
         .bind(user_id)
         .bind(movie_id)

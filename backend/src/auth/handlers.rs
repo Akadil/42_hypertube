@@ -1,4 +1,4 @@
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode, Json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -9,12 +9,11 @@ use crate::{
             ResetPasswordRequest,
         },
         extractor::{AuthUser, PeerIp},
-        password, session, token,
-        validate,
+        password, session, token, validate,
     },
     error::{ApiError, ApiResult, FieldError},
     state::AppState,
-    users::{dto::UserResponse, repo, model::NewUser},
+    users::{dto::UserResponse, model::NewUser, repo},
 };
 
 /// Rate limit for login and password reset requests: 5 per minute per
@@ -23,7 +22,10 @@ const AUTH_RATE_LIMIT: u32 = 5;
 const AUTH_RATE_WINDOW_SECS: u64 = 60;
 
 fn rate_limit_key(peer: PeerIp, account: &str) -> String {
-    let ip = peer.0.map(|ip| ip.to_string()).unwrap_or_else(|| "?".to_string());
+    let ip = peer
+        .0
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "?".to_string());
     format!("{ip}:{account}")
 }
 
@@ -42,12 +44,27 @@ fn check_rate_limit(state: &AppState, key: String) -> Result<(), ApiError> {
 
 fn validate_register(req: &RegisterRequest) -> Result<(), ApiError> {
     let mut errors = validate::field_errors(req).err().unwrap_or_default();
+    for (field, value) in [
+        ("email", &req.email),
+        ("username", &req.username),
+        ("first_name", &req.first_name),
+        ("last_name", &req.last_name),
+        ("password", &req.password),
+    ] {
+        if !validate::no_control_chars(value) {
+            errors.push(FieldError {
+                field: field.to_string(),
+                message: "must not contain control characters".to_string(),
+            });
+        }
+    }
     if !validate::valid_username(&req.username) {
         errors.push(FieldError {
             field: "username".to_string(),
             message: format!(
                 "username must be {} to {} characters of letters, digits, '_', '.', '-'",
-                validate::USERNAME_MIN, validate::USERNAME_MAX
+                validate::USERNAME_MIN,
+                validate::USERNAME_MAX
             ),
         });
     }
@@ -101,13 +118,21 @@ pub async fn login(
     peer: PeerIp,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
-    validate::field_errors(&req).map_err(ApiError::validation)?;
+    // Login documents 400 (not 422) for malformed bodies.
+    if req.username.is_empty() || req.password.is_empty() {
+        return Err(ApiError::BadRequest(
+            "username and password are required".to_string(),
+        ));
+    }
     check_rate_limit(&state, rate_limit_key(peer, &req.username))?;
 
     let user = repo::by_username(&state.pool, &req.username)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    let hash = user.password_hash.as_deref().ok_or(ApiError::Unauthorized)?;
+    let hash = user
+        .password_hash
+        .as_deref()
+        .ok_or(ApiError::Unauthorized)?;
     if !password::verify_password(hash, &req.password) {
         return Err(ApiError::Unauthorized);
     }
@@ -121,11 +146,9 @@ pub async fn login(
 }
 
 /// Issues a JWT backed by a fresh session row.
-pub async fn issue_user_token(
-    state: &AppState,
-    user_id: i64,
-) -> Result<(String, i64), ApiError> {
-    let (session_id, _) = session::create(&state.pool, user_id, state.config.session_ttl_secs).await?;
+pub async fn issue_user_token(state: &AppState, user_id: i64) -> Result<(String, i64), ApiError> {
+    let (session_id, _) =
+        session::create(&state.pool, user_id, state.config.session_ttl_secs).await?;
     token::issue(
         &state.config.session_secret,
         format!("user:{user_id}"),
@@ -134,10 +157,7 @@ pub async fn issue_user_token(
     )
 }
 
-pub async fn logout(
-    State(state): State<AppState>,
-    auth: AuthUser,
-) -> ApiResult<StatusCode> {
+pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> ApiResult<StatusCode> {
     session::revoke(&state.pool, auth.jti).await?;
     Ok(StatusCode::NO_CONTENT)
 }

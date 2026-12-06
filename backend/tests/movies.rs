@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::{
-    Router,
     body::Body,
     http::{Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -175,7 +175,10 @@ async fn login(app: &Router) -> String {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    body_json(res).await["access_token"].as_str().unwrap().to_string()
+    body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -237,7 +240,11 @@ async fn pagination_and_filters(pool: PgPool) {
     assert_eq!(page["has_more"], false);
 
     // Genre filter from enrichment.
-    let res = call(&app, get("/movies?query=test&genre=Animation", Some(&token))).await;
+    let res = call(
+        &app,
+        get("/movies?query=test&genre=Animation", Some(&token)),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(body_json(res).await["items"].as_array().unwrap().len(), 2);
     let res = call(&app, get("/movies?query=test&genre=Horror", Some(&token))).await;
@@ -269,7 +276,14 @@ async fn movie_detail_and_watched_state(pool: PgPool) {
     assert_eq!(movie["cast"][0]["name"], "D. Director");
 
     // Unknown movie -> 404.
-    let res = call(&app, get("/movies/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Some(&token))).await;
+    let res = call(
+        &app,
+        get(
+            "/movies/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            Some(&token),
+        ),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
     // Mark watched.

@@ -2,10 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::{
-    Router,
     body::Body,
     http::{Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -136,7 +136,11 @@ async fn register_login_logout_flow(pool: PgPool) {
     assert_eq!(auth["token_type"], "Bearer");
     assert_eq!(auth["user"]["username"], "ada");
 
-    let res = call(&app, json_req("POST", "/auth/logout", serde_json::json!({}))).await;
+    let res = call(
+        &app,
+        json_req("POST", "/auth/logout", serde_json::json!({})),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
     let res = call(&app, authed_req("POST", "/auth/logout", &token)).await;

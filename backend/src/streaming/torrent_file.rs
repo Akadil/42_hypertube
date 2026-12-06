@@ -3,7 +3,7 @@
 
 use sha1::{Digest, Sha1};
 
-use crate::streaming::bencode::{Bencode, decode, encode};
+use crate::streaming::bencode::{decode, encode, Bencode};
 
 /// One file inside a torrent, with its byte offset in the torrent data.
 #[derive(Debug, Clone)]
@@ -65,9 +65,16 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
 
     let mut files = Vec::new();
     let mut offset: i64 = 0;
-    if let Some(entries) = root.get("info").and_then(|v| v.get("files")).and_then(Bencode::as_list) {
+    if let Some(entries) = root
+        .get("info")
+        .and_then(|v| v.get("files"))
+        .and_then(Bencode::as_list)
+    {
         for entry in entries {
-            let length = entry.get("length").and_then(Bencode::as_int).ok_or("file missing length")?;
+            let length = entry
+                .get("length")
+                .and_then(Bencode::as_int)
+                .ok_or("file missing length")?;
             let path = entry
                 .get("path")
                 .and_then(Bencode::as_list)
@@ -78,7 +85,11 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
                         .collect()
                 })
                 .ok_or("file missing path")?;
-            files.push(TorrentFileEntry { path, length, offset });
+            files.push(TorrentFileEntry {
+                path,
+                length,
+                offset,
+            });
             offset += length;
         }
     } else {
@@ -126,10 +137,7 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
 
 /// Parses a magnet link: returns the infohash and the tracker list.
 pub fn parse_magnet(uri: &str) -> Result<([u8; 20], Vec<String>), String> {
-    let query = uri
-        .split_once("magnet:?")
-        .ok_or("not a magnet link")?
-        .1;
+    let query = uri.split_once("magnet:?").ok_or("not a magnet link")?.1;
     let mut info_hash: Option<[u8; 20]> = None;
     let mut trackers = Vec::new();
     for pair in query.split('&') {

@@ -5,8 +5,8 @@ pub mod picture;
 pub mod repo;
 
 use axum::{
-    Router,
     routing::{get, put},
+    Router,
 };
 
 use crate::state::AppState;

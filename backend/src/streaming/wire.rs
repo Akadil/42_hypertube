@@ -27,9 +27,21 @@ pub enum Message {
     NotInterested,
     Have(u32),
     Bitfield(Vec<u8>),
-    Request { index: u32, begin: u32, length: u32 },
-    Piece { index: u32, begin: u32, block: Vec<u8> },
-    Cancel { index: u32, begin: u32, length: u32 },
+    Request {
+        index: u32,
+        begin: u32,
+        length: u32,
+    },
+    Piece {
+        index: u32,
+        begin: u32,
+        block: Vec<u8>,
+    },
+    Cancel {
+        index: u32,
+        begin: u32,
+        length: u32,
+    },
 }
 
 impl Message {
@@ -49,20 +61,32 @@ impl Message {
                 out.push(id::BITFIELD);
                 out.extend_from_slice(bits);
             }
-            Message::Request { index, begin, length } => {
+            Message::Request {
+                index,
+                begin,
+                length,
+            } => {
                 out.extend_from_slice(&[0, 0, 0, 13, id::REQUEST]);
                 out.extend_from_slice(&index.to_be_bytes());
                 out.extend_from_slice(&begin.to_be_bytes());
                 out.extend_from_slice(&length.to_be_bytes());
             }
-            Message::Piece { index, begin, block } => {
+            Message::Piece {
+                index,
+                begin,
+                block,
+            } => {
                 out.extend_from_slice(&(9 + block.len() as u32).to_be_bytes());
                 out.push(id::PIECE);
                 out.extend_from_slice(&index.to_be_bytes());
                 out.extend_from_slice(&begin.to_be_bytes());
                 out.extend_from_slice(block);
             }
-            Message::Cancel { index, begin, length } => {
+            Message::Cancel {
+                index,
+                begin,
+                length,
+            } => {
                 out.extend_from_slice(&[0, 0, 0, 13, id::CANCEL]);
                 out.extend_from_slice(&index.to_be_bytes());
                 out.extend_from_slice(&begin.to_be_bytes());
@@ -254,8 +278,16 @@ mod tests {
             Message::Interested,
             Message::Have(7),
             Message::Bitfield(vec![0b1010_0000]),
-            Message::Request { index: 1, begin: 0, length: 16384 },
-            Message::Piece { index: 1, begin: 0, block: vec![1, 2, 3] },
+            Message::Request {
+                index: 1,
+                begin: 0,
+                length: 16384,
+            },
+            Message::Piece {
+                index: 1,
+                begin: 0,
+                block: vec![1, 2, 3],
+            },
         ];
         for message in messages {
             let mut encoded = message.encode();
@@ -273,7 +305,9 @@ mod tests {
         let info_hash = [7u8; 20];
         let peer_id = [9u8; 20];
         let mut buf: Vec<u8> = Vec::new();
-        write_handshake(&mut buf, &info_hash, &peer_id).await.unwrap();
+        write_handshake(&mut buf, &info_hash, &peer_id)
+            .await
+            .unwrap();
         let mut slice: &[u8] = &buf;
         let (hash, id) = read_handshake(&mut slice).await.unwrap();
         assert_eq!(hash, info_hash);

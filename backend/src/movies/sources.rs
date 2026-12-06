@@ -61,7 +61,12 @@ impl ArchiveOrg {
         None
     }
 
-    async fn search_docs(&self, q: &str, sort: &str, limit: usize) -> Result<Vec<RawMovie>, String> {
+    async fn search_docs(
+        &self,
+        q: &str,
+        sort: &str,
+        limit: usize,
+    ) -> Result<Vec<RawMovie>, String> {
         let url = format!(
             "https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&rows={limit}&page=1&sort[]={}&output=json",
             url_encode(q),
@@ -123,17 +128,22 @@ impl TorrentSource for ArchiveOrg {
     }
 }
 
-/// legittorrents.info: another legal source. Pages are plain HTML, so the
-/// scraper only extracts anchor tags that link to .torrent files. Best
-/// effort: failures surface as Err and the other sources still answer.
-pub struct LegitTorrents {
+/// linuxtracker.org: a legal torrent tracker for open source content.
+/// Torrent pages are plain HTML: anchor tags of the form
+/// /torrents/{infohash}/ link to a detail page whose download URL serves
+/// the .torrent file. Best effort: failures surface as Err and the other
+/// sources still answer.
+pub struct LinuxTracker {
     client: reqwest::Client,
 }
 
-impl LegitTorrents {
+impl LinuxTracker {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .user_agent("hypertube/0.1")
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
         }
     }
 
@@ -149,67 +159,71 @@ impl LegitTorrents {
             .text()
             .await
             .map_err(|err| err.to_string())?;
-        Ok(scrape_torrent_links(&html, limit))
+        Ok(scrape_linuxtracker_links(&html, limit))
     }
 }
 
-impl Default for LegitTorrents {
+impl Default for LinuxTracker {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[async_trait]
-impl TorrentSource for LegitTorrents {
+impl TorrentSource for LinuxTracker {
     fn name(&self) -> &'static str {
-        "legittorrents.info"
+        "linuxtracker.org"
     }
 
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<RawMovie>, String> {
         self.fetch_list(
-            &format!("https://legittorrents.info/index.php?search={}", url_encode(query)),
+            &format!(
+                "https://linuxtracker.org/torrents/?search={}",
+                url_encode(query)
+            ),
             limit,
         )
         .await
     }
 
     async fn popular(&self, limit: usize) -> Result<Vec<RawMovie>, String> {
-        self.fetch_list("https://legittorrents.info/top100.php", limit)
+        self.fetch_list("https://linuxtracker.org/torrents/", limit)
             .await
     }
 }
 
-/// Extracts (name, torrent url) pairs from anchor tags pointing at
-/// .torrent files.
-fn scrape_torrent_links(html: &str, limit: usize) -> Vec<RawMovie> {
+/// Extracts (name, infohash) pairs from /torrents/{40 hex}/ anchor tags.
+fn scrape_linuxtracker_links(html: &str, limit: usize) -> Vec<RawMovie> {
     let mut out = Vec::new();
     let mut rest = html;
-    while let Some(href_pos) = rest.find("href=\"") {
+    while let Some(href_pos) = rest.find("href=\"/torrents/") {
         let after = &rest[href_pos + 6..];
         let Some(end) = after.find('"') else { break };
-        let url = &after[..end];
+        let path = &after[..end];
         let after_url = &after[end + 1..];
-        let Some(close) = after_url.find("</a>") else { break };
-        let text = &after_url[..close];
-        let name = strip_tags(text);
-        if url.ends_with(".torrent") && !name.is_empty() {
-            let torrent_url = if url.starts_with("http") {
-                url.to_string()
-            } else {
-                format!("https://legittorrents.info{url}")
-            };
+        let Some(close) = after_url.find("</a>") else {
+            break;
+        };
+        let name = strip_tags(&after_url[..close]);
+        rest = &after_url[close + 4..];
+        let Some(hash) = path
+            .strip_prefix("/torrents/")
+            .and_then(|p| p.strip_suffix('/'))
+        else {
+            continue;
+        };
+        if hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()) && !name.is_empty() {
             out.push(RawMovie {
                 name,
-                torrent_url,
+                torrent_url: format!("https://linuxtracker.org/torrents/{hash}/download/"),
                 size_bytes: None,
                 seeders: None,
-                source: "legittorrents.info",
+                source: "linuxtracker.org",
             });
             if out.len() >= limit {
                 break;
             }
         }
-        rest = &after_url[close + 4..];
     }
     out
 }
@@ -246,23 +260,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scrapes_anchor_links() {
-        let html = r#"<a href="/torrents/123/some-movie.torrent">Some Movie</a>
-                      <a href="/page/other">not a torrent</a>
-                      <a href="https://x.example/f.torrent"><b>Bold</b> Name</a>"#;
-        let found = scrape_torrent_links(html, 10);
+    fn scrapes_linuxtracker_links() {
+        let html = r#"<a href="/torrents/17bf3847a68dd10a3a94537f7c4619d53863589a/">Debian 12 netinst</a>
+                      <a href="/about/">not a torrent</a>
+                      <a href="/torrents/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"><b>Bold</b> Release</a>"#;
+        let found = scrape_linuxtracker_links(html, 10);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[0].name, "Some Movie");
+        assert_eq!(found[0].name, "Debian 12 netinst");
         assert_eq!(
             found[0].torrent_url,
-            "https://legittorrents.info/torrents/123/some-movie.torrent"
+            "https://linuxtracker.org/torrents/17bf3847a68dd10a3a94537f7c4619d53863589a/download/"
         );
-        assert_eq!(found[1].name, "Bold Name");
+        assert_eq!(found[1].name, "Bold Release");
     }
 
     #[test]
     fn respects_limit() {
-        let html = r#"<a href="/a.torrent">A</a><a href="/b.torrent">B</a><a href="/c.torrent">C</a>"#;
-        assert_eq!(scrape_torrent_links(html, 2).len(), 2);
+        let html = r#"<a href="/torrents/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/">A</a>
+                      <a href="/torrents/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/">B</a>
+                      <a href="/torrents/cccccccccccccccccccccccccccccccccccccccc/">C</a>"#;
+        assert_eq!(scrape_linuxtracker_links(html, 2).len(), 2);
     }
 }

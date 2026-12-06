@@ -1,7 +1,7 @@
 pub mod api;
 pub mod app;
-pub mod comments;
 pub mod auth;
+pub mod comments;
 pub mod config;
 pub mod error;
 pub mod movies;
@@ -12,4 +12,4 @@ pub mod users;
 
 mod server;
 
-pub use server::{StartupError, run};
+pub use server::{run, StartupError};

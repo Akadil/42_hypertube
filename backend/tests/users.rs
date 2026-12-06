@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{header, Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -41,8 +41,16 @@ async fn call(app: &Router, req: Request<Body>) -> Response {
     app.clone().oneshot(req).await.expect("a response")
 }
 
-fn json_req(method: &str, uri: &str, token: Option<&str>, body: serde_json::Value) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+fn json_req(
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: serde_json::Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
     }
@@ -91,7 +99,10 @@ async fn register_and_login(app: &Router, username: &str) -> String {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    body_json(res).await["access_token"].as_str().unwrap().to_string()
+    body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn multipart_body(data: &[u8], content_type: &str) -> (String, Vec<u8>) {
@@ -159,7 +170,12 @@ async fn users_endpoints(pool: PgPool) {
     // PATCH someone else's profile -> 403.
     let res = call(
         &app,
-        json_req("PATCH", "/users/2", Some(&token_a), serde_json::json!({"first_name": "X"})),
+        json_req(
+            "PATCH",
+            "/users/2",
+            Some(&token_a),
+            serde_json::json!({"first_name": "X"}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
@@ -209,7 +225,12 @@ async fn users_endpoints(pool: PgPool) {
     // Empty patch -> 400.
     let res = call(
         &app,
-        json_req("PATCH", &format!("/users/{alice_id}"), Some(&token_a), serde_json::json!({})),
+        json_req(
+            "PATCH",
+            &format!("/users/{alice_id}"),
+            Some(&token_a),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
@@ -217,7 +238,12 @@ async fn users_endpoints(pool: PgPool) {
     // Client token can read but not modify.
     let res = call(
         &app,
-        json_req("PATCH", &format!("/users/{alice_id}"), Some(&token_b), serde_json::json!({"first_name": "X"})),
+        json_req(
+            "PATCH",
+            &format!("/users/{alice_id}"),
+            Some(&token_b),
+            serde_json::json!({"first_name": "X"}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);

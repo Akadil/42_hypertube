@@ -60,20 +60,36 @@ async fn fake_peer(
     let (stream, _) = listener.accept().await.unwrap();
     let (mut reader, mut writer) = stream.into_split();
     let (_hash, _peer_id) = wire::read_handshake(&mut reader).await.unwrap();
-    wire::write_handshake(&mut writer, &info_hash, &[1u8; 20]).await.unwrap();
+    wire::write_handshake(&mut writer, &info_hash, &[1u8; 20])
+        .await
+        .unwrap();
     let mut bits = wire::bitfield_new(total_pieces);
     for i in 0..total_pieces {
         wire::bitfield_set(&mut bits, i);
     }
-    writer.write_all(&Message::Bitfield(bits).encode()).await.unwrap();
+    writer
+        .write_all(&Message::Bitfield(bits).encode())
+        .await
+        .unwrap();
     writer.write_all(&Message::Unchoke.encode()).await.unwrap();
     loop {
         match wire::read_message(&mut reader).await.unwrap() {
-            Some(Message::Request { index, begin, length }) => {
+            Some(Message::Request {
+                index,
+                begin,
+                length,
+            }) => {
                 let start = index as usize * PIECE_LENGTH as usize + begin as usize;
                 let block = data[start..start + length as usize].to_vec();
                 writer
-                    .write_all(&Message::Piece { index, begin, block }.encode())
+                    .write_all(
+                        &Message::Piece {
+                            index,
+                            begin,
+                            block,
+                        }
+                        .encode(),
+                    )
                     .await
                     .unwrap();
             }
@@ -94,10 +110,15 @@ async fn downloads_and_verifies_file_from_loopback_peer() {
         storage_path: dir.to_string_lossy().to_string(),
         ..Config::default()
     };
-    tokio::fs::create_dir_all(dir.join("torrents")).await.unwrap();
-    tokio::fs::write(dir.join("torrents").join(format!("{id}.torrent")), &torrent_bytes)
+    tokio::fs::create_dir_all(dir.join("torrents"))
         .await
         .unwrap();
+    tokio::fs::write(
+        dir.join("torrents").join(format!("{id}.torrent")),
+        &torrent_bytes,
+    )
+    .await
+    .unwrap();
 
     let movie = Movie {
         id: id.clone(),
@@ -119,7 +140,10 @@ async fn downloads_and_verifies_file_from_loopback_peer() {
 
     let downloads = Downloads::new();
     let handle = downloads.get_or_start(&config, &movie).await.unwrap();
-    assert!(matches!(handle.status(), Status::NotStarted | Status::Downloading | Status::ReadyToStream));
+    assert!(matches!(
+        handle.status(),
+        Status::NotStarted | Status::Downloading | Status::ReadyToStream
+    ));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
@@ -133,7 +157,11 @@ async fn downloads_and_verifies_file_from_loopback_peer() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(handle.status(), Status::Complete, "download did not complete");
+    assert_eq!(
+        handle.status(),
+        Status::Complete,
+        "download did not complete"
+    );
     let (_status, progress, _peers, _speed) = handle.snapshot();
     assert!((progress - 1.0).abs() < f64::EPSILON);
 
@@ -168,10 +196,15 @@ async fn rejects_corrupted_piece() {
         storage_path: dir.to_string_lossy().to_string(),
         ..Config::default()
     };
-    tokio::fs::create_dir_all(dir.join("torrents")).await.unwrap();
-    tokio::fs::write(dir.join("torrents").join(format!("{id}.torrent")), &torrent_bytes)
+    tokio::fs::create_dir_all(dir.join("torrents"))
         .await
         .unwrap();
+    tokio::fs::write(
+        dir.join("torrents").join(format!("{id}.torrent")),
+        &torrent_bytes,
+    )
+    .await
+    .unwrap();
     let movie = Movie {
         id: id.clone(),
         name: "Corrupt movie".to_string(),
@@ -191,18 +224,35 @@ async fn rejects_corrupted_piece() {
         let (stream, _) = listener.accept().await.unwrap();
         let (mut reader, mut writer) = stream.into_split();
         let _ = wire::read_handshake(&mut reader).await.unwrap();
-        wire::write_handshake(&mut writer, &info_hash, &[2u8; 20]).await.unwrap();
+        wire::write_handshake(&mut writer, &info_hash, &[2u8; 20])
+            .await
+            .unwrap();
         let mut bits = wire::bitfield_new(total_pieces);
         for i in 0..total_pieces {
             wire::bitfield_set(&mut bits, i);
         }
-        writer.write_all(&Message::Bitfield(bits).encode()).await.unwrap();
+        writer
+            .write_all(&Message::Bitfield(bits).encode())
+            .await
+            .unwrap();
         writer.write_all(&Message::Unchoke.encode()).await.unwrap();
-        while let Ok(Some(Message::Request { index, begin, length })) = wire::read_message(&mut reader).await {
+        while let Ok(Some(Message::Request {
+            index,
+            begin,
+            length,
+        })) = wire::read_message(&mut reader).await
+        {
             // Serve garbage: the SHA-1 check must reject it.
             let block = vec![0xABu8; length as usize];
             let _ = writer
-                .write_all(&Message::Piece { index, begin, block }.encode())
+                .write_all(
+                    &Message::Piece {
+                        index,
+                        begin,
+                        block,
+                    }
+                    .encode(),
+                )
                 .await;
         }
     });

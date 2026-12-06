@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, message::Mailbox,
-    transport::smtp::authentication::Credentials,
+    message::Mailbox, transport::smtp::authentication::Credentials, AsyncSmtpTransport,
+    AsyncTransport, Message, Tokio1Executor,
 };
 
 use crate::{config::Config, error::ApiError};
@@ -55,9 +55,9 @@ impl SmtpMailer {
 #[async_trait]
 impl Mailer for SmtpMailer {
     async fn send_password_reset(&self, to: &str, link: &str) -> Result<(), ApiError> {
-        let to_mailbox: Mailbox = to.parse().map_err(|_| {
-            ApiError::BadRequest(format!("invalid recipient address: {to}"))
-        })?;
+        let to_mailbox: Mailbox = to
+            .parse()
+            .map_err(|_| ApiError::BadRequest(format!("invalid recipient address: {to}")))?;
         let message = Message::builder()
             .from(self.from.clone())
             .to(to_mailbox)

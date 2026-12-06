@@ -1,7 +1,7 @@
 use axum::{
-    Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    Json,
 };
 
 use crate::{
@@ -82,7 +82,9 @@ pub async fn list_movies(
                             }
                         }
                     }
-                    Err(err) => tracing::warn!(error = %err, source = source.name(), "source search failed"),
+                    Err(err) => {
+                        tracing::warn!(error = %err, source = source.name(), "source search failed")
+                    }
                 }
             }
         }
@@ -97,7 +99,9 @@ pub async fn list_movies(
                         }
                     }
                 }
-                Err(err) => tracing::warn!(error = %err, source = source.name(), "popular fetch failed"),
+                Err(err) => {
+                    tracing::warn!(error = %err, source = source.name(), "popular fetch failed")
+                }
             }
         }
     }
@@ -134,7 +138,11 @@ pub async fn get_movie(
         _ => None,
     };
     let comments_count = repo::comments_count(&state.pool, &id).await?;
-    Ok(Json(MovieDetail::from_movie(&movie, comments_count, watched)))
+    Ok(Json(MovieDetail::from_movie(
+        &movie,
+        comments_count,
+        watched,
+    )))
 }
 
 /// GET /movies/genres: distinct genres for the filter dropdown.

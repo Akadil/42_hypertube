@@ -37,12 +37,10 @@ pub async fn list_for_movie(
 }
 
 pub async fn by_id(pool: &PgPool, id: i64) -> Result<Option<CommentWithAuthor>, sqlx::Error> {
-    sqlx::query_as::<_, CommentWithAuthor>(&format!(
-        "{SELECT_WITH_AUTHOR} WHERE c.id = $1"
-    ))
-    .bind(id)
-    .fetch_optional(pool)
-    .await
+    sqlx::query_as::<_, CommentWithAuthor>(&format!("{SELECT_WITH_AUTHOR} WHERE c.id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
 }
 
 pub async fn insert(
@@ -63,11 +61,7 @@ pub async fn insert(
     .await
 }
 
-pub async fn update_content(
-    pool: &PgPool,
-    id: i64,
-    content: &str,
-) -> Result<Comment, sqlx::Error> {
+pub async fn update_content(pool: &PgPool, id: i64, content: &str) -> Result<Comment, sqlx::Error> {
     sqlx::query_as::<_, Comment>(
         "UPDATE comments SET content = $1, updated_at = now() WHERE id = $2
          RETURNING id, movie_id, user_id, content, created_at, updated_at",

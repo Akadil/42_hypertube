@@ -117,7 +117,10 @@ impl DownloadHandle {
 
     /// Adds a peer address manually and triggers an announce round.
     pub fn add_peer(&self, addr: SocketAddr) {
-        self.extra_peers.lock().expect("extra peers mutex").push(addr);
+        self.extra_peers
+            .lock()
+            .expect("extra peers mutex")
+            .push(addr);
         self.kick.notify_one();
     }
 
@@ -279,7 +282,9 @@ impl DownloadHandle {
             }
             let status = self.status();
             match status {
-                Status::Error => return Err(self.error().unwrap_or_else(|| "download failed".into())),
+                Status::Error => {
+                    return Err(self.error().unwrap_or_else(|| "download failed".into()))
+                }
                 Status::Complete => return Ok(()),
                 _ => {}
             }
@@ -334,11 +339,14 @@ pub fn spawn_run(handle: Arc<DownloadHandle>, trackers: Vec<String>, listen_port
             }
             let mut candidates: Vec<SocketAddr> = Vec::new();
             {
-                let extra = handle.extra_peers.lock().expect("extra peers mutex").clone();
+                let extra = handle
+                    .extra_peers
+                    .lock()
+                    .expect("extra peers mutex")
+                    .clone();
                 candidates.extend(extra);
             }
-            let left = handle.writer.total_length
-                - handle.lock().bytes_downloaded as i64;
+            let left = handle.writer.total_length - handle.lock().bytes_downloaded as i64;
             for tracker_url in &trackers {
                 match tracker::announce(
                     tracker_url,
@@ -424,14 +432,24 @@ async fn peer_session(handle: &Arc<DownloadHandle>, addr: SocketAddr) -> std::io
                     break;
                 };
                 writer
-                    .write_all(&Message::Request { index, begin, length }.encode())
+                    .write_all(
+                        &Message::Request {
+                            index,
+                            begin,
+                            length,
+                        }
+                        .encode(),
+                    )
                     .await?;
                 outstanding.insert((index, begin));
             }
         }
-        let message = tokio::time::timeout(Duration::from_secs(60), wire::read_message(&mut reader))
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "peer read timeout"))??;
+        let message =
+            tokio::time::timeout(Duration::from_secs(60), wire::read_message(&mut reader))
+                .await
+                .map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "peer read timeout")
+                })??;
         let Some(message) = message else {
             return Ok(()); // peer closed the connection
         };
@@ -446,14 +464,21 @@ async fn peer_session(handle: &Arc<DownloadHandle>, addr: SocketAddr) -> std::io
             }
             Message::Unchoke => choked = false,
             Message::Choke => choked = true,
-            Message::Piece { index, begin, block } => {
+            Message::Piece {
+                index,
+                begin,
+                block,
+            } => {
                 outstanding.remove(&(index, begin));
                 if let Err(err) = handle.on_block(index, begin, &block) {
                     tracing::debug!(error = %err, "dropping invalid piece");
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, err));
                 }
             }
-            Message::Interested | Message::NotInterested | Message::Request { .. } | Message::Cancel { .. } => {}
+            Message::Interested
+            | Message::NotInterested
+            | Message::Request { .. }
+            | Message::Cancel { .. } => {}
         }
     }
 }

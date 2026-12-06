@@ -3,14 +3,17 @@ pub mod handlers;
 pub mod model;
 pub mod repo;
 
-use axum::{Router, routing::get};
+use axum::{routing::get, Router};
 
 use crate::state::AppState;
 
 /// Comment routes from openapi.yaml.
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/comments", get(handlers::list_comments).post(handlers::create_comment))
+        .route(
+            "/comments",
+            get(handlers::list_comments).post(handlers::create_comment),
+        )
         .route(
             "/comments/{id}",
             get(handlers::get_comment)

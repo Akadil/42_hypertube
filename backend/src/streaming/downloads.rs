@@ -43,7 +43,9 @@ impl Downloads {
         }
 
         let meta = load_meta(config, movie).await?;
-        let dir = PathBuf::from(&config.storage_path).join("movies").join(&movie.id);
+        let dir = PathBuf::from(&config.storage_path)
+            .join("movies")
+            .join(&movie.id);
         let writer = if dir.join(".done").exists() {
             TorrentWriter::open(&dir, &meta).map_err(|err| {
                 tracing::error!(error = %err, "could not open finished download");
@@ -87,7 +89,10 @@ impl Default for Downloads {
 /// by downloading the .torrent file. Magnet links without a cached file
 /// cannot be resolved without peer metadata exchange, which we do not
 /// implement, so they fail with a clear error.
-async fn load_meta(config: &Config, movie: &Movie) -> Result<crate::streaming::torrent_file::TorrentMeta, ApiError> {
+async fn load_meta(
+    config: &Config,
+    movie: &Movie,
+) -> Result<crate::streaming::torrent_file::TorrentMeta, ApiError> {
     let cache = PathBuf::from(&config.storage_path)
         .join("torrents")
         .join(format!("{}.torrent", movie.id));
@@ -107,9 +112,13 @@ async fn load_meta(config: &Config, movie: &Movie) -> Result<crate::streaming::t
             .await
             .map_err(|err| ApiError::BadRequest(format!("could not read torrent: {err}")))?;
         if let Some(parent) = cache.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|_| ApiError::Internal)?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|_| ApiError::Internal)?;
         }
-        tokio::fs::write(&cache, &bytes).await.map_err(|_| ApiError::Internal)?;
+        tokio::fs::write(&cache, &bytes)
+            .await
+            .map_err(|_| ApiError::Internal)?;
         return parse_torrent(&bytes).map_err(ApiError::BadRequest);
     }
     Err(ApiError::BadRequest(

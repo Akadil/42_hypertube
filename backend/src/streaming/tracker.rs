@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use crate::streaming::bencode::{Bencode, decode};
+use crate::streaming::bencode::{decode, Bencode};
 use crate::streaming::torrent_file::TorrentMeta;
 
 /// Announces to one HTTP tracker and returns the peer list.
@@ -51,7 +51,9 @@ pub fn parse_announce(body: &[u8]) -> Result<Vec<SocketAddr>, String> {
     if let Some(reason) = response.get("failure reason").and_then(Bencode::as_str) {
         return Err(format!("tracker failure: {reason}"));
     }
-    let peers = response.get("peers").ok_or("tracker response has no peers")?;
+    let peers = response
+        .get("peers")
+        .ok_or("tracker response has no peers")?;
     match peers {
         // Compact form: 6 bytes per peer, ip + port.
         Bencode::Bytes(bytes) => {
@@ -73,9 +75,17 @@ pub fn parse_announce(body: &[u8]) -> Result<Vec<SocketAddr>, String> {
         Bencode::List(entries) => {
             let mut out = Vec::new();
             for entry in entries {
-                let ip = entry.get("ip").and_then(Bencode::as_str).ok_or("peer without ip")?;
-                let port = entry.get("port").and_then(Bencode::as_int).ok_or("peer without port")?;
-                let addr: SocketAddr = format!("{ip}:{port}").parse().map_err(|_| "bad peer addr")?;
+                let ip = entry
+                    .get("ip")
+                    .and_then(Bencode::as_str)
+                    .ok_or("peer without ip")?;
+                let port = entry
+                    .get("port")
+                    .and_then(Bencode::as_int)
+                    .ok_or("peer without port")?;
+                let addr: SocketAddr = format!("{ip}:{port}")
+                    .parse()
+                    .map_err(|_| "bad peer addr")?;
                 out.push(addr);
             }
             Ok(out)
@@ -122,10 +132,7 @@ mod tests {
     #[test]
     fn parses_failure_reason() {
         let mut root = BTreeMap::new();
-        root.insert(
-            b"failure reason".to_vec(),
-            Bencode::Bytes(b"nope".to_vec()),
-        );
+        root.insert(b"failure reason".to_vec(), Bencode::Bytes(b"nope".to_vec()));
         let body = crate::streaming::bencode::encode(&Bencode::Dict(root));
         assert!(parse_announce(&body).unwrap_err().contains("nope"));
     }

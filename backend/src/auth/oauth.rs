@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    http::{StatusCode, header},
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
 use chrono::{Duration, Utc};
@@ -12,7 +12,7 @@ use crate::{
     config::Config,
     error::{ApiError, ApiResult},
     state::AppState,
-    users::{model::NewUser, repo, model::User},
+    users::{model::NewUser, model::User, repo},
 };
 
 /// The providers we support. The subject requires 42 plus one more.
@@ -93,10 +93,7 @@ fn redirect_302(location: String) -> Response {
 
 /// GET /auth/oauth/{provider}: stores a fresh CSRF state and redirects the
 /// browser to the provider's authorization page.
-pub async fn start(
-    Path(name): Path<String>,
-    State(state): State<AppState>,
-) -> ApiResult<Response> {
+pub async fn start(Path(name): Path<String>, State(state): State<AppState>) -> ApiResult<Response> {
     let provider = Provider::parse(&name)
         .ok_or_else(|| ApiError::NotFound(format!("unknown oauth provider: {name}")))?;
     let cfg = provider_config(&state.config, provider)
@@ -154,7 +151,9 @@ pub async fn callback(
     .fetch_optional(&state.pool)
     .await?;
     if used.is_none() {
-        return Err(ApiError::BadRequest("invalid or expired oauth state".to_string()));
+        return Err(ApiError::BadRequest(
+            "invalid or expired oauth state".to_string(),
+        ));
     }
 
     let profile = exchange_code(&cfg, provider, &query.code).await?;
@@ -214,7 +213,10 @@ async fn exchange_code(
             Ok(OAuthProfile {
                 provider_user_id: me["id"].to_string(),
                 username: me["login"].as_str().unwrap_or("user").to_string(),
-                email: me["email"].as_str().ok_or(ApiError::Unauthorized)?.to_string(),
+                email: me["email"]
+                    .as_str()
+                    .ok_or(ApiError::Unauthorized)?
+                    .to_string(),
                 first_name,
                 last_name,
                 picture_url: me["image"]["link"].as_str().map(str::to_string),

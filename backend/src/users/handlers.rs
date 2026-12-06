@@ -1,7 +1,7 @@
 use axum::{
-    Json,
     extract::{Multipart, Path, Query, State},
     http::StatusCode,
+    Json,
 };
 
 use crate::{
@@ -118,13 +118,30 @@ pub async fn update_user(
 
 fn validate_update(update: &UserUpdate) -> Result<(), ApiError> {
     let mut errors = validate::field_errors(update).err().unwrap_or_default();
+    for (field, value) in [
+        ("username", &update.username),
+        ("email", &update.email),
+        ("password", &update.password),
+        ("first_name", &update.first_name),
+        ("last_name", &update.last_name),
+    ] {
+        if let Some(value) = value {
+            if !validate::no_control_chars(value) {
+                errors.push(FieldError {
+                    field: field.to_string(),
+                    message: "must not contain control characters".to_string(),
+                });
+            }
+        }
+    }
     if let Some(username) = &update.username {
         if !validate::valid_username(username) {
             errors.push(FieldError {
                 field: "username".to_string(),
                 message: format!(
                     "username must be {} to {} characters of letters, digits, '_', '.', '-'",
-                    validate::USERNAME_MIN, validate::USERNAME_MAX
+                    validate::USERNAME_MIN,
+                    validate::USERNAME_MAX
                 ),
             });
         }

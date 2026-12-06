@@ -1,8 +1,8 @@
 use axum::{
-    Json,
     extract::{Path, Query, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{header, HeaderValue, StatusCode},
     response::IntoResponse,
+    Json,
 };
 
 use crate::{
@@ -16,6 +16,17 @@ use crate::{
     state::AppState,
     users::dto::{PageQuery, MAX_PAGE_LIMIT},
 };
+
+/// Comment text must not contain control characters.
+fn validate_comment_text(comment: &str) -> Result<(), ApiError> {
+    if !validate::no_control_chars(comment) {
+        return Err(ApiError::validation(vec![crate::error::FieldError {
+            field: "comment".to_string(),
+            message: "must not contain control characters".to_string(),
+        }]));
+    }
+    Ok(())
+}
 
 fn check_page(query: &PageQuery) -> Result<(), ApiError> {
     if query.limit == 0 || query.limit > MAX_PAGE_LIMIT {
@@ -72,11 +83,17 @@ pub async fn create_comment(
     Json(body): Json<CommentCreateWithMovie>,
 ) -> ApiResult<impl IntoResponse> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
-    if movies::repo::by_id(&state.pool, &body.movie_id).await?.is_none() {
+    validate_comment_text(&body.comment)?;
+    if movies::repo::by_id(&state.pool, &body.movie_id)
+        .await?
+        .is_none()
+    {
         return Err(ApiError::NotFound("movie not found".to_string()));
     }
     let comment = repo::insert(&state.pool, &body.movie_id, auth.id, &body.comment).await?;
-    let row = repo::by_id(&state.pool, comment.id).await?.ok_or(ApiError::Internal)?;
+    let row = repo::by_id(&state.pool, comment.id)
+        .await?
+        .ok_or(ApiError::Internal)?;
     created_response(row)
 }
 
@@ -88,11 +105,14 @@ pub async fn create_movie_comment(
     Json(body): Json<CommentCreate>,
 ) -> ApiResult<impl IntoResponse> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
+    validate_comment_text(&body.comment)?;
     if movies::repo::by_id(&state.pool, &movie_id).await?.is_none() {
         return Err(ApiError::NotFound("movie not found".to_string()));
     }
     let comment = repo::insert(&state.pool, &movie_id, auth.id, &body.comment).await?;
-    let row = repo::by_id(&state.pool, comment.id).await?.ok_or(ApiError::Internal)?;
+    let row = repo::by_id(&state.pool, comment.id)
+        .await?
+        .ok_or(ApiError::Internal)?;
     created_response(row)
 }
 
@@ -122,6 +142,7 @@ pub async fn update_comment(
     Json(body): Json<CommentUpdate>,
 ) -> ApiResult<Json<CommentResponse>> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
+    validate_comment_text(&body.comment)?;
     let row = repo::by_id(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::NotFound("comment not found".to_string()))?;
@@ -129,7 +150,9 @@ pub async fn update_comment(
         return Err(ApiError::Forbidden);
     }
     repo::update_content(&state.pool, id, &body.comment).await?;
-    let row = repo::by_id(&state.pool, id).await?.ok_or(ApiError::Internal)?;
+    let row = repo::by_id(&state.pool, id)
+        .await?
+        .ok_or(ApiError::Internal)?;
     Ok(Json(row.into()))
 }
 

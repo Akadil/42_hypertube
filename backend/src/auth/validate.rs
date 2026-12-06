@@ -8,6 +8,12 @@ pub const NAME_MAX: usize = 64;
 pub const PASSWORD_MIN: usize = 8;
 pub const PASSWORD_MAX: usize = 128;
 
+/// Text fields must not contain control characters: Postgres rejects them
+/// and they have no legitimate use in names, emails or comments.
+pub fn no_control_chars(value: &str) -> bool {
+    !value.chars().any(|c| c.is_control())
+}
+
 /// Usernames are used in URLs and HTML, so only a safe character set.
 pub fn valid_username(username: &str) -> bool {
     (USERNAME_MIN..=USERNAME_MAX).contains(&username.len())

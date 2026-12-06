@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{header, Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -118,10 +118,7 @@ async fn oauth_token_client_credentials(pool: PgPool) {
     let form = Request::builder()
         .method("POST")
         .uri("/oauth/token")
-        .header(
-            header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded",
-        )
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(
             "grant_type=client_credentials&client_id=test-client&client_secret=test-secret",
         ))

@@ -1,6 +1,6 @@
 use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, SaltString},
     Argon2, PasswordHasher, PasswordVerifier,
-    password_hash::{PasswordHash, SaltString, rand_core::OsRng},
 };
 
 use crate::error::ApiError;

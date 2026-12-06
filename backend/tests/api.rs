@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{header, Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::postgres::PgPoolOptions;
@@ -50,7 +50,10 @@ async fn json_body(res: Response) -> serde_json::Value {
 
 #[tokio::test]
 async fn health_returns_ok() {
-    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let req = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
     let res = send(test_app(), req).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["status"], "ok");

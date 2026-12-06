@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{header, Request, StatusCode},
     response::Response,
+    Router,
 };
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -35,8 +35,16 @@ async fn call(app: &Router, req: Request<Body>) -> Response {
     app.clone().oneshot(req).await.expect("a response")
 }
 
-fn json_req(method: &str, uri: &str, token: Option<&str>, body: serde_json::Value) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+fn json_req(
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: serde_json::Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
     }
@@ -77,7 +85,10 @@ async fn register_and_login(app: &Router, username: &str) -> String {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    body_json(res).await["access_token"].as_str().unwrap().to_string()
+    body_json(res).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 async fn seed_movie(pool: &PgPool) {
@@ -98,7 +109,11 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     let token_b = register_and_login(&app, "reader").await;
 
     // Unauthenticated -> 401.
-    let res = call(&app, json_req("GET", "/comments", None, serde_json::json!({}))).await;
+    let res = call(
+        &app,
+        json_req("GET", "/comments", None, serde_json::json!({})),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
     // Post on the movie.
@@ -138,7 +153,11 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     assert!(xss["comment"].as_str().unwrap().contains("hi"));
 
     // List latest.
-    let res = call(&app, json_req("GET", "/comments", Some(&token_b), serde_json::json!({}))).await;
+    let res = call(
+        &app,
+        json_req("GET", "/comments", Some(&token_b), serde_json::json!({})),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::OK);
     let list = body_json(res).await;
     assert_eq!(list.as_array().unwrap().len(), 2);
@@ -146,7 +165,12 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     // List per movie.
     let res = call(
         &app,
-        json_req("GET", &format!("/movies/{MOVIE_ID}/comments"), Some(&token_b), serde_json::json!({})),
+        json_req(
+            "GET",
+            &format!("/movies/{MOVIE_ID}/comments"),
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -155,17 +179,36 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     // Get one.
     let res = call(
         &app,
-        json_req("GET", &format!("/comments/{comment_id}"), Some(&token_b), serde_json::json!({})),
+        json_req(
+            "GET",
+            &format!("/comments/{comment_id}"),
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
     // Unknown comment / movie -> 404.
-    let res = call(&app, json_req("GET", "/comments/9999", Some(&token_b), serde_json::json!({}))).await;
+    let res = call(
+        &app,
+        json_req(
+            "GET",
+            "/comments/9999",
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = call(
         &app,
-        json_req("GET", "/movies/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/comments", Some(&token_b), serde_json::json!({})),
+        json_req(
+            "GET",
+            "/movies/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/comments",
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
@@ -224,19 +267,34 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     // Delete by non author -> 403, by author -> 204.
     let res = call(
         &app,
-        json_req("DELETE", &format!("/comments/{comment_id}"), Some(&token_b), serde_json::json!({})),
+        json_req(
+            "DELETE",
+            &format!("/comments/{comment_id}"),
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     let res = call(
         &app,
-        json_req("DELETE", &format!("/comments/{comment_id}"), Some(&token_a), serde_json::json!({})),
+        json_req(
+            "DELETE",
+            &format!("/comments/{comment_id}"),
+            Some(&token_a),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let res = call(
         &app,
-        json_req("GET", &format!("/comments/{comment_id}"), Some(&token_a), serde_json::json!({})),
+        json_req(
+            "GET",
+            &format!("/comments/{comment_id}"),
+            Some(&token_a),
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);

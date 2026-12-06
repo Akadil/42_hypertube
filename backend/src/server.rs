@@ -10,7 +10,7 @@ use crate::{
     config::{Config, ConfigError},
     movies::{
         metadata::provider_from_config,
-        sources::{ArchiveOrg, LegitTorrents},
+        sources::{ArchiveOrg, LinuxTracker},
     },
     state::AppState,
     streaming::downloads::Downloads,
@@ -48,10 +48,7 @@ pub async fn run() -> Result<(), StartupError> {
         pool,
         mailer: Arc::from(mailer_from_config(&config)),
         rate_limiter: Arc::new(RateLimiter::new()),
-        sources: vec![
-            Arc::new(ArchiveOrg::new()),
-            Arc::new(LegitTorrents::new()),
-        ],
+        sources: vec![Arc::new(ArchiveOrg::new()), Arc::new(LinuxTracker::new())],
         metadata: provider_from_config(&config).map(Arc::from),
         downloads: Arc::new(Downloads::new()),
         config: Arc::new(config.clone()),

@@ -175,12 +175,7 @@ impl MetadataProvider for OmdbProvider {
         }
         let genres = resp["Genre"]
             .as_str()
-            .map(|genres| {
-                genres
-                    .split(", ")
-                    .map(str::to_string)
-                    .collect()
-            })
+            .map(|genres| genres.split(", ").map(str::to_string).collect())
             .unwrap_or_default();
         let mut cast: Vec<CastMember> = Vec::new();
         if let Some(director) = resp["Director"].as_str() {
@@ -206,9 +201,7 @@ impl MetadataProvider for OmdbProvider {
                 .as_str()
                 .and_then(|y| y.get(..4))
                 .and_then(|y| y.parse().ok()),
-            rating: resp["imdbRating"]
-                .as_str()
-                .and_then(|r| r.parse().ok()),
+            rating: resp["imdbRating"].as_str().and_then(|r| r.parse().ok()),
             cover_url: match resp["Poster"].as_str() {
                 Some(poster) if poster != "N/A" => Some(poster.to_string()),
                 _ => None,

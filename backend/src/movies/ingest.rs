@@ -38,7 +38,10 @@ pub async fn ingest(state: &AppState, raw: &RawMovie) -> Result<Option<String>, 
         cover_url: metadata.as_ref().and_then(|m| m.cover_url.clone()),
         length_min: metadata.as_ref().and_then(|m| m.length_min),
         summary: metadata.as_ref().and_then(|m| m.summary.clone()),
-        genres: metadata.as_ref().map(|m| m.genres.clone()).unwrap_or_default(),
+        genres: metadata
+            .as_ref()
+            .map(|m| m.genres.clone())
+            .unwrap_or_default(),
         cast: metadata
             .as_ref()
             .map(|m| serde_json::to_value(&m.cast).unwrap_or_default())

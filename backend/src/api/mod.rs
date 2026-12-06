@@ -1,6 +1,6 @@
 pub mod token;
 
-use axum::{Router, routing::post};
+use axum::{routing::post, Router};
 
 use crate::state::AppState;
 
