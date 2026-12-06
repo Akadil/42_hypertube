@@ -15,7 +15,8 @@ use tower_http::{
 
 use crate::{api, auth, comments, error::ApiError, movies, routes::health, state::AppState, users};
 
-/// Maximum accepted request body. Also the cap for profile picture uploads.
+/// Maximum accepted request body across all routes. Profile pictures apply
+/// a stricter 2 MB cap inside the upload handler.
 const BODY_LIMIT_BYTES: usize = 10 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -36,9 +37,10 @@ pub fn build_app(state: AppState) -> Router {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_headers([header::ACCEPT, header::AUTHORIZATION, header::CONTENT_TYPE])
+        .expose_headers([header::LOCATION]);
 
-    let pictures_dir = format!("{}/pictures", state.config.storage_path);
+    let pictures_dir = users::picture::pictures_dir(&state.config);
 
     Router::new()
         .route("/health", get(health::health))

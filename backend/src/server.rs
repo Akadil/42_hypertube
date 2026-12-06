@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, path::Path, sync::Arc};
 
 use sqlx::postgres::PgPoolOptions;
 use thiserror::Error;
@@ -54,9 +54,10 @@ pub async fn run() -> Result<(), StartupError> {
         config: Arc::new(config.clone()),
     };
     // Storage layout: <storage_path>/{movies,torrents,pictures}.
-    tokio::fs::create_dir_all(format!("{}/movies", config.storage_path)).await?;
-    tokio::fs::create_dir_all(format!("{}/torrents", config.storage_path)).await?;
-    tokio::fs::create_dir_all(format!("{}/pictures", config.storage_path)).await?;
+    let storage = Path::new(&config.storage_path);
+    tokio::fs::create_dir_all(storage.join("movies")).await?;
+    tokio::fs::create_dir_all(storage.join("torrents")).await?;
+    tokio::fs::create_dir_all(storage.join("pictures")).await?;
     let app = build_app(state);
 
     let addr = SocketAddr::new(config.host, config.port);
@@ -82,5 +83,26 @@ fn init_tracing() {
 }
 
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sigterm) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sigterm.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
 }
