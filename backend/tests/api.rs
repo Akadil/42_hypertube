@@ -1,0 +1,72 @@
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+    response::Response,
+};
+use http_body_util::BodyExt;
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt;
+
+use hypertube::{app::build_app, config::Config, state::AppState};
+
+/// Builds the real router with a lazy pool, so route tests exercise the
+/// middleware stack without needing a running database.
+fn test_app() -> Router {
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://postgres@127.0.0.1:5432/hypertube")
+        .expect("lazy pool");
+    build_app(AppState {
+        pool,
+        config: Arc::new(Config::default()),
+    })
+}
+
+async fn send(app: Router, req: Request<Body>) -> Response {
+    app.oneshot(req).await.expect("a response")
+}
+
+async fn json_body(res: Response) -> serde_json::Value {
+    let bytes = res.into_body().collect().await.expect("body").to_bytes();
+    serde_json::from_slice(&bytes).expect("json body")
+}
+
+#[tokio::test]
+async fn health_returns_ok() {
+    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let res = send(test_app(), req).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_body(res).await["status"], "ok");
+}
+
+#[tokio::test]
+async fn unknown_route_returns_404_problem_json() {
+    let req = Request::builder()
+        .uri("/no-such-route")
+        .body(Body::empty())
+        .unwrap();
+    let res = send(test_app(), req).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
+    );
+    let json = json_body(res).await;
+    assert_eq!(json["status"], 404);
+    assert!(json["title"].is_string());
+    assert!(json["detail"].is_string());
+}
+
+#[tokio::test]
+async fn known_route_with_wrong_method_returns_405() {
+    let req = Request::builder()
+        .method("POST")
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
+    let res = send(test_app(), req).await;
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(res.headers().get(header::ALLOW).is_some());
+}

@@ -1,0 +1,75 @@
+use std::time::Duration;
+
+use axum::{
+    Router,
+    extract::DefaultBodyLimit,
+    http::{Method, StatusCode, header},
+    response::IntoResponse,
+    routing::get,
+};
+use tower::ServiceBuilder;
+use tower_http::{
+    catch_panic::CatchPanicLayer,
+    cors::CorsLayer,
+    timeout::TimeoutLayer,
+    trace::TraceLayer,
+};
+
+use crate::{error::ApiError, routes::health, state::AppState};
+
+/// Maximum accepted request body. Also the cap for profile picture uploads.
+const BODY_LIMIT_BYTES: usize = 10 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Builds the full router, middleware layers included.
+///
+/// Split from `main` so integration tests exercise the real stack
+/// without binding a port. Layer order: the first layer in the builder
+/// is the outermost, so tracing sees every request and the panic guard
+/// wraps everything below it.
+pub fn build_app(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(state.config.cors_allowed_origin.clone())
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+
+    Router::new()
+        .route("/health", get(health::health))
+        .fallback(not_found)
+        .with_state(state)
+        .layer(
+            ServiceBuilder::new()
+                .layer(TraceLayer::new_for_http())
+                .layer(CatchPanicLayer::custom(
+                    |payload: Box<dyn std::any::Any + Send + 'static>| {
+                    let message = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_else(|| "unknown panic payload".to_string());
+                    tracing::error!(panic = %message, "a handler panicked");
+                    ApiError::Internal.into_response()
+                    },
+                ))
+                .layer(cors)
+                .layer(TimeoutLayer::with_status_code(
+                    StatusCode::REQUEST_TIMEOUT,
+                    REQUEST_TIMEOUT,
+                ))
+                .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES)),
+        )
+}
+
+/// Any route not registered above ends here with a 404 problem document.
+/// Axum answers 405 with an `Allow` header when the path exists but the
+/// method does not.
+async fn not_found() -> ApiError {
+    ApiError::NotFound("this route does not exist".to_string())
+}
