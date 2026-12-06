@@ -1,4 +1,5 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use validator::Validate;
 
 use crate::users::model::User;
 
@@ -54,5 +55,60 @@ impl UserResponse {
             language: None,
             ..Self::owner(user)
         }
+    }
+}
+
+/// PATCH /users/{id} body. Every field is optional, at least one required.
+#[derive(Debug, Deserialize, Validate)]
+pub struct UserUpdate {
+    #[validate(length(min = 3, max = 32))]
+    pub username: Option<String>,
+    #[validate(email)]
+    pub email: Option<String>,
+    #[validate(length(min = 8, max = 128))]
+    pub password: Option<String>,
+    pub picture_url: Option<String>,
+    #[validate(length(min = 1, max = 64))]
+    pub first_name: Option<String>,
+    #[validate(length(min = 1, max = 64))]
+    pub last_name: Option<String>,
+    #[validate(length(min = 2, max = 2))]
+    pub language: Option<String>,
+}
+
+impl UserUpdate {
+    pub fn has_any_field(&self) -> bool {
+        self.username.is_some()
+            || self.email.is_some()
+            || self.password.is_some()
+            || self.picture_url.is_some()
+            || self.first_name.is_some()
+            || self.last_name.is_some()
+            || self.language.is_some()
+    }
+}
+
+/// Pagination query shared by list endpoints. 1-based pages.
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    #[serde(default = "default_page")]
+    pub page: u32,
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+}
+
+fn default_page() -> u32 {
+    1
+}
+
+fn default_limit() -> u32 {
+    20
+}
+
+pub const MAX_PAGE_LIMIT: u32 = 100;
+
+impl PageQuery {
+    pub fn offset(&self) -> i64 {
+        (self.page.max(1) - 1) as i64 * self.limit as i64
     }
 }

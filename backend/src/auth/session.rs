@@ -37,6 +37,24 @@ pub async fn revoke_all_for_user(pool: &PgPool, user_id: i64) -> Result<(), sqlx
     Ok(())
 }
 
+/// Same as above, but keeps one session alive, e.g. the one used to change
+/// the password.
+pub async fn revoke_all_for_user_except(
+    pool: &PgPool,
+    user_id: i64,
+    keep: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now()
+         WHERE user_id = $1 AND revoked_at IS NULL AND id <> $2",
+    )
+    .bind(user_id)
+    .bind(keep)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// A session is usable while it exists, is not revoked and not expired.
 pub async fn is_active(pool: &PgPool, session_id: Uuid) -> Result<bool, sqlx::Error> {
     let row: Option<(bool,)> = sqlx::query_as(

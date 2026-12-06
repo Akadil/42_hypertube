@@ -11,11 +11,12 @@ use tower::ServiceBuilder;
 use tower_http::{
     catch_panic::CatchPanicLayer,
     cors::CorsLayer,
+    services::ServeDir,
     timeout::TimeoutLayer,
     trace::TraceLayer,
 };
 
-use crate::{api, auth, error::ApiError, routes::health, state::AppState};
+use crate::{api, auth, error::ApiError, routes::health, state::AppState, users};
 
 /// Maximum accepted request body. Also the cap for profile picture uploads.
 const BODY_LIMIT_BYTES: usize = 10 * 1024 * 1024;
@@ -40,10 +41,14 @@ pub fn build_app(state: AppState) -> Router {
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
 
+    let pictures_dir = format!("{}/pictures", state.config.storage_path);
+
     Router::new()
         .route("/health", get(health::health))
         .merge(auth::routes())
         .merge(api::routes())
+        .merge(users::routes())
+        .nest_service("/pictures", ServeDir::new(pictures_dir))
         .fallback(not_found)
         .with_state(state)
         .layer(

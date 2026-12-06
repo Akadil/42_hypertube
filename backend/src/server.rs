@@ -45,6 +45,9 @@ pub async fn run() -> Result<(), StartupError> {
         rate_limiter: Arc::new(RateLimiter::new()),
         config: Arc::new(config.clone()),
     };
+    // Storage layout: <storage_path>/movies for torrents, /pictures for avatars.
+    tokio::fs::create_dir_all(format!("{}/movies", config.storage_path)).await?;
+    tokio::fs::create_dir_all(format!("{}/pictures", config.storage_path)).await?;
     let app = build_app(state);
 
     let addr = SocketAddr::new(config.host, config.port);
