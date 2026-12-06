@@ -156,13 +156,19 @@ async fn oversized_body_is_rejected(pool: PgPool) {
         .unwrap();
     let res = call(&app, req).await;
     assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_json(res).await["code"], "payload_too_large");
 }
 
 #[sqlx::test(migrations = "./migrations")]
 async fn error_responses_do_not_leak_internals(pool: PgPool) {
     let app = app(pool);
-    // Trigger a 500 by asking for a user while the pool is fine but the
-    // route is unknown; more importantly, unknown routes return our shape.
+    let token = register_and_login(&app).await;
+
+    // Unknown route returns our JSON error shape without internal details.
     let res = call(
         &app,
         json_req("GET", "/definitely/not/here", None, serde_json::json!({})),
@@ -173,4 +179,97 @@ async fn error_responses_do_not_leak_internals(pool: PgPool) {
     assert_eq!(json["code"], "not_found");
     let text = json["message"].as_str().unwrap();
     assert!(!text.contains("sqlx") && !text.contains("panicked"));
+
+    // Extractor rejections (malformed JSON, invalid path, invalid query) all return JSON errors.
+    let bad_json = Request::builder()
+        .method("POST")
+        .uri("/auth/login")
+        .header("content-type", "application/json")
+        .body(Body::from("{not-json"))
+        .unwrap();
+    let res = call(&app, bad_json).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_json(res).await["code"], "bad_request");
+
+    let res = call(
+        &app,
+        json_req(
+            "GET",
+            "/users/not-an-id",
+            Some(&token),
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_json(res).await["code"], "bad_request");
+
+    let res = call(
+        &app,
+        json_req(
+            "GET",
+            "/movies?page=abc",
+            Some(&token),
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_json(res).await["code"], "bad_request");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn nul_bytes_never_cause_server_errors(pool: PgPool) {
+    let app = app(pool);
+    let token = register_and_login(&app).await;
+
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/auth/login",
+            None,
+            serde_json::json!({"username": "a\u{0000}b", "password": "x"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    for (uri, expected) in [
+        ("/movies?query=abc%00def", StatusCode::BAD_REQUEST),
+        ("/movies?genre=act%00ion", StatusCode::BAD_REQUEST),
+        ("/movies/abc%00def", StatusCode::NOT_FOUND),
+        ("/movies/abc%00def/comments", StatusCode::NOT_FOUND),
+    ] {
+        let res = call(
+            &app,
+            json_req("GET", uri, Some(&token), serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(res.status(), expected, "uri: {uri}");
+    }
+
+    let res = call(
+        &app,
+        json_req(
+            "POST",
+            "/comments",
+            Some(&token),
+            serde_json::json!({"comment": "hello", "movie_id": "abc\u{0000}def"}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

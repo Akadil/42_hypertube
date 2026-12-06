@@ -122,13 +122,14 @@ at a Postgres the user can create databases on):
     src/main.rs, src/server.rs   boot: config, tracing, pool, migrations, serve
     src/app.rs                   router, middleware layers, 404 fallback
     src/error.rs                 ApiError -> {code, message} JSON responses
+    src/extract.rs               JSON, query, path and multipart extractors mapped to ApiError
     src/auth/                    register/login/logout, reset, OAuth 42 + GitHub, sessions, JWT
     src/users/                   profiles, picture upload, REST routes
     src/movies/                  external sources, OMDb/TMDb enrichment, search, watched
-    src/comments/                comments with output escaping
+    src/comments/                comments with output sanitization
     src/streaming/               torrent engine: bencode, wire protocol, tracker, disk, pieces
     src/api/                     POST /oauth/token (client credentials)
 
 The REST contract is openapi.yaml at the repo root. All SQL goes through
 sqlx with bound parameters. Passwords are Argon2id hashes. User content is
-escaped on output (ammonia). Secrets live only in the git-ignored .env.
+sanitized on output (ammonia). Secrets live only in the git-ignored .env.
