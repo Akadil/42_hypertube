@@ -1,7 +1,7 @@
 -- Users of the platform. password_hash stays NULL for accounts that only
 -- authenticate through OAuth.
 CREATE TABLE IF NOT EXISTS users (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email               TEXT NOT NULL UNIQUE,
     username            TEXT NOT NULL UNIQUE,
     password_hash       TEXT,

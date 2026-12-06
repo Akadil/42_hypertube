@@ -10,17 +10,29 @@ use http_body_util::BodyExt;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
-use hypertube::{app::build_app, config::Config, state::AppState};
+use hypertube::{
+    app::build_app,
+    auth::{mailer::LogMailer, rate_limit::RateLimiter},
+    config::Config,
+    state::AppState,
+};
 
 /// Builds the real router with a lazy pool, so route tests exercise the
 /// middleware stack without needing a running database.
 fn test_app() -> Router {
-    let pool = PgPoolOptions::new()
-        .connect_lazy("postgres://postgres@127.0.0.1:5432/hypertube")
-        .expect("lazy pool");
+    test_app_with_pool(
+        PgPoolOptions::new()
+            .connect_lazy("postgres://postgres@127.0.0.1:5432/hypertube")
+            .expect("lazy pool"),
+    )
+}
+
+pub fn test_app_with_pool(pool: sqlx::PgPool) -> Router {
     build_app(AppState {
         pool,
         config: Arc::new(Config::default()),
+        mailer: Arc::new(LogMailer),
+        rate_limiter: Arc::new(RateLimiter::new()),
     })
 }
 
@@ -42,7 +54,7 @@ async fn health_returns_ok() {
 }
 
 #[tokio::test]
-async fn unknown_route_returns_404_problem_json() {
+async fn unknown_route_returns_404_error_json() {
     let req = Request::builder()
         .uri("/no-such-route")
         .body(Body::empty())
@@ -51,12 +63,11 @@ async fn unknown_route_returns_404_problem_json() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(
         res.headers().get(header::CONTENT_TYPE).unwrap(),
-        "application/problem+json"
+        "application/json"
     );
     let json = json_body(res).await;
-    assert_eq!(json["status"], 404);
-    assert!(json["title"].is_string());
-    assert!(json["detail"].is_string());
+    assert_eq!(json["code"], "not_found");
+    assert!(json["message"].is_string());
 }
 
 #[tokio::test]

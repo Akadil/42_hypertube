@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    http::{StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -9,28 +9,25 @@ use thiserror::Error;
 /// Result type used by all handlers.
 pub type ApiResult<T> = Result<T, ApiError>;
 
-/// RFC 7807 problem details body. Every error response uses this shape.
+/// One invalid field, part of a 422 validation error body.
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldError {
+    pub field: String,
+    pub message: String,
+}
+
+/// Error body returned for every failed request, matching the `Error`
+/// schema in openapi.yaml. 422 responses add the `errors` list.
 #[derive(Debug, Serialize)]
-pub struct Problem {
-    pub title: String,
-    pub status: u16,
-    pub detail: String,
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Vec<FieldError>>,
 }
 
-impl IntoResponse for Problem {
-    fn into_response(self) -> Response {
-        let status =
-            StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (
-            status,
-            [(header::CONTENT_TYPE, "application/problem+json")],
-            Json(self),
-        )
-            .into_response()
-    }
-}
-
-/// Errors handlers can return. Each variant maps to one HTTP status.
+/// Errors handlers can return. Each variant maps to one HTTP status and a
+/// stable machine-readable `code`.
 #[derive(Debug, Error)]
 pub enum ApiError {
     #[error("{0}")]
@@ -43,11 +40,19 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("too many requests, slow down")]
+    TooManyRequests,
+    #[error("validation failed")]
+    Validation(Vec<FieldError>),
     #[error("internal server error")]
     Internal,
 }
 
 impl ApiError {
+    pub fn validation(errors: Vec<FieldError>) -> Self {
+        ApiError::Validation(errors)
+    }
+
     fn status(&self) -> StatusCode {
         match self {
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
@@ -55,18 +60,37 @@ impl ApiError {
             ApiError::Forbidden => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
-    fn title(&self) -> &'static str {
-        match self.status() {
-            StatusCode::BAD_REQUEST => "Bad Request",
-            StatusCode::UNAUTHORIZED => "Unauthorized",
-            StatusCode::FORBIDDEN => "Forbidden",
-            StatusCode::NOT_FOUND => "Not Found",
-            StatusCode::CONFLICT => "Conflict",
-            _ => "Internal Server Error",
+    fn code(&self) -> &'static str {
+        match self {
+            ApiError::BadRequest(_) => "bad_request",
+            ApiError::Unauthorized => "unauthorized",
+            ApiError::Forbidden => "forbidden",
+            ApiError::NotFound(_) => "not_found",
+            ApiError::Conflict(_) => "conflict",
+            ApiError::TooManyRequests => "too_many_requests",
+            ApiError::Validation(_) => "validation_error",
+            ApiError::Internal => "internal_error",
+        }
+    }
+
+    fn body(&self) -> ErrorBody {
+        match self {
+            ApiError::Validation(errors) => ErrorBody {
+                code: self.code().to_string(),
+                message: self.to_string(),
+                errors: Some(errors.clone()),
+            },
+            _ => ErrorBody {
+                code: self.code().to_string(),
+                message: self.to_string(),
+                errors: None,
+            },
         }
     }
 }
@@ -77,13 +101,7 @@ impl IntoResponse for ApiError {
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %self, "internal error");
         }
-        let detail = self.to_string();
-        Problem {
-            title: self.title().to_string(),
-            status: status.as_u16(),
-            detail,
-        }
-        .into_response()
+        (status, Json(self.body())).into_response()
     }
 }
 

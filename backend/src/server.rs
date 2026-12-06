@@ -6,6 +6,7 @@ use tokio::net::TcpListener;
 
 use crate::{
     app::build_app,
+    auth::{mailer::mailer_from_config, rate_limit::RateLimiter},
     config::{Config, ConfigError},
     state::AppState,
 };
@@ -40,6 +41,8 @@ pub async fn run() -> Result<(), StartupError> {
 
     let state = AppState {
         pool,
+        mailer: Arc::from(mailer_from_config(&config)),
+        rate_limiter: Arc::new(RateLimiter::new()),
         config: Arc::new(config.clone()),
     };
     let app = build_app(state);
@@ -47,9 +50,12 @@ pub async fn run() -> Result<(), StartupError> {
     let addr = SocketAddr::new(config.host, config.port);
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

@@ -1,0 +1,216 @@
+use axum::{Json, extract::State, http::StatusCode};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::{
+    auth::{
+        dto::{
+            AuthResponse, ForgotPasswordRequest, LoginRequest, RegisterRequest,
+            ResetPasswordRequest,
+        },
+        extractor::{AuthUser, PeerIp},
+        password, session, token,
+        validate,
+    },
+    error::{ApiError, ApiResult, FieldError},
+    state::AppState,
+    users::{dto::UserResponse, repo, model::NewUser},
+};
+
+/// Rate limit for login and password reset requests: 5 per minute per
+/// client IP and account name.
+const AUTH_RATE_LIMIT: u32 = 5;
+const AUTH_RATE_WINDOW_SECS: u64 = 60;
+
+fn rate_limit_key(peer: PeerIp, account: &str) -> String {
+    let ip = peer.0.map(|ip| ip.to_string()).unwrap_or_else(|| "?".to_string());
+    format!("{ip}:{account}")
+}
+
+fn check_rate_limit(state: &AppState, key: String) -> Result<(), ApiError> {
+    let allowed = state.rate_limiter.allow(
+        &key,
+        AUTH_RATE_LIMIT,
+        std::time::Duration::from_secs(AUTH_RATE_WINDOW_SECS),
+    );
+    if allowed {
+        Ok(())
+    } else {
+        Err(ApiError::TooManyRequests)
+    }
+}
+
+fn validate_register(req: &RegisterRequest) -> Result<(), ApiError> {
+    let mut errors = validate::field_errors(req).err().unwrap_or_default();
+    if !validate::valid_username(&req.username) {
+        errors.push(FieldError {
+            field: "username".to_string(),
+            message: format!(
+                "username must be {} to {} characters of letters, digits, '_', '.', '-'",
+                validate::USERNAME_MIN, validate::USERNAME_MAX
+            ),
+        });
+    }
+    if let Some(language) = &req.language {
+        if !validate::valid_language(language) {
+            errors.push(FieldError {
+                field: "language".to_string(),
+                message: "language must be a two letter ISO 639-1 code, e.g. \"en\"".to_string(),
+            });
+        }
+    }
+    for problem in validate::password_problems(&req.password) {
+        errors.push(FieldError {
+            field: "password".to_string(),
+            message: problem,
+        });
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::validation(errors))
+    }
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterRequest>,
+) -> ApiResult<(StatusCode, Json<UserResponse>)> {
+    validate_register(&req)?;
+    let password_hash = password::hash_password(&req.password)?;
+    let new_user = NewUser {
+        email: req.email,
+        username: req.username,
+        password_hash: Some(password_hash),
+        first_name: req.first_name,
+        last_name: req.last_name,
+        language: req.language.unwrap_or_else(|| "en".to_string()),
+    };
+    let user = repo::create(&state.pool, &new_user).await.map_err(|err| {
+        if repo::is_unique_violation(&err) {
+            ApiError::Conflict("email or username already taken".to_string())
+        } else {
+            ApiError::from(err)
+        }
+    })?;
+    Ok((StatusCode::CREATED, Json(UserResponse::owner(&user))))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    peer: PeerIp,
+    Json(req): Json<LoginRequest>,
+) -> ApiResult<Json<AuthResponse>> {
+    validate::field_errors(&req).map_err(ApiError::validation)?;
+    check_rate_limit(&state, rate_limit_key(peer, &req.username))?;
+
+    let user = repo::by_username(&state.pool, &req.username)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let hash = user.password_hash.as_deref().ok_or(ApiError::Unauthorized)?;
+    if !password::verify_password(hash, &req.password) {
+        return Err(ApiError::Unauthorized);
+    }
+    let (token, expires_in) = issue_user_token(&state, user.id).await?;
+    Ok(Json(AuthResponse {
+        access_token: token,
+        token_type: "Bearer".to_string(),
+        expires_in,
+        user: UserResponse::owner(&user),
+    }))
+}
+
+/// Issues a JWT backed by a fresh session row.
+pub async fn issue_user_token(
+    state: &AppState,
+    user_id: i64,
+) -> Result<(String, i64), ApiError> {
+    let (session_id, _) = session::create(&state.pool, user_id, state.config.session_ttl_secs).await?;
+    token::issue(
+        &state.config.session_secret,
+        format!("user:{user_id}"),
+        session_id,
+        state.config.session_ttl_secs,
+    )
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<StatusCode> {
+    session::revoke(&state.pool, auth.jti).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Always answers 202 so the endpoint cannot be used to enumerate emails.
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    peer: PeerIp,
+    Json(req): Json<ForgotPasswordRequest>,
+) -> ApiResult<StatusCode> {
+    validate::field_errors(&req).map_err(ApiError::validation)?;
+    check_rate_limit(&state, rate_limit_key(peer, &req.email))?;
+
+    if let Some(user) = repo::by_email(&state.pool, &req.email).await? {
+        let raw_token = Uuid::new_v4().to_string();
+        let token_hash = format!("{:x}", Sha256::digest(raw_token.as_bytes()));
+        let expires_at =
+            chrono::Utc::now() + chrono::Duration::seconds(state.config.reset_token_ttl_secs);
+        sqlx::query(
+            "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+        )
+        .bind(user.id)
+        .bind(&token_hash)
+        .bind(expires_at)
+        .execute(&state.pool)
+        .await?;
+        let link = format!(
+            "{}/reset-password?token={raw_token}",
+            state.config.app_base_url
+        );
+        state.mailer.send_password_reset(&user.email, &link).await?;
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Json(req): Json<ResetPasswordRequest>,
+) -> ApiResult<StatusCode> {
+    let mut errors = validate::field_errors(&req).err().unwrap_or_default();
+    for problem in validate::password_problems(&req.password) {
+        errors.push(FieldError {
+            field: "password".to_string(),
+            message: problem,
+        });
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::validation(errors));
+    }
+
+    let token_hash = format!("{:x}", Sha256::digest(req.token.as_bytes()));
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT user_id FROM password_reset_tokens
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((user_id,)) = row else {
+        return Err(ApiError::BadRequest("invalid or expired token".to_string()));
+    };
+
+    let password_hash = password::hash_password(&req.password)?;
+    sqlx::query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2")
+        .bind(&password_hash)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+    sqlx::query("UPDATE password_reset_tokens SET used_at = now() WHERE token_hash = $1")
+        .bind(&token_hash)
+        .execute(&state.pool)
+        .await?;
+    // All existing sessions are dropped when the password changes.
+    session::revoke_all_for_user(&state.pool, user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
