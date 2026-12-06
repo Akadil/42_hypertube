@@ -14,7 +14,11 @@
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
-    "notFound": "Page not found."
+    "notFound": "Page not found.",
+    "boundaryTitle": "Something went wrong",
+    "boundaryBody": "An unexpected error occurred. You can try again or reload the page.",
+    "tryAgain": "Try again",
+    "reload": "Reload page"
   },
   "placeholder": {
     "soon": "Coming soon."

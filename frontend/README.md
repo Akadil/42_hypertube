@@ -45,6 +45,8 @@ Client side of Hypertube: a responsive web app to register, browse/search legall
 - [ ] Protected routes redirect unauthenticated users to login
 - [x] No credential in JS-readable storage (HttpOnly session cookie + CSRF token)
 - [x] Logout destroys the session server-side and clears client state/cache
+- [x] Content-Security-Policy + security headers in [security-headers.conf](security-headers.conf) (no inline scripts, same-origin only)
+- [x] Error boundary: a render crash shows a recovery screen, not a blank page
 - [ ] No credentials or API keys committed
 
 ## Architecture (Feature-Sliced Design)
@@ -112,7 +114,9 @@ npm install
 npm run dev              # http://localhost:5173, /api is proxied to VITE_API_PROXY_TARGET
 npm run gen:api          # regenerate src/shared/api/schema.d.ts from ../openapi.yaml
 npm run lint             # oxlint (code) + eslint-plugin-boundaries (architecture)
+npm test                # Vitest (unit + component tests), `npm run test:watch` while developing
 npm run build
+npm run check            # lint + test + build: run before every push / in CI
 docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
 ```
 
@@ -131,6 +135,22 @@ The browser never handles a credential. Full spec: *Authentication* section of [
 - **Same origin:** the frontend and API are served from one origin (Vite proxy in dev, nginx in prod), so
   no CORS or cross-site cookies are involved.
 - **Third-party API clients** use `POST /oauth/token` + `Authorization: Bearer`; the web app does not.
+
+### Testing
+Vitest + Testing Library + jsdom. Tests live **next to the code** (`Thing.test.ts(x)`), run against the real
+providers with `fetch` stubbed by `mockApi` ([src/test/api.ts](src/test/api.ts)), and assert what users read
+(real English translations are loaded in [src/test/setup.ts](src/test/setup.ts)). What is covered:
+API client (CSRF header, 401 handling, error mapping), session lifecycle, route guards, login form states, open-redirect
+protection, form validation rules, debounce, movie card, filter parsing, error boundary, and that **English and French
+have identical translation keys**. Add a test with every behaviour you add; `renderApp` ([src/test/render.tsx](src/test/render.tsx))
+gives you the providers.
+
+### Production hardening (nginx)
+[nginx.conf](nginx.conf) + [security-headers.conf](security-headers.conf) ship with the Docker image: strict CSP
+(`default-src 'self'`, no inline scripts, `object-src 'none'`, `frame-ancestors 'none'`), `nosniff`, referrer and
+permissions policies, COOP/CORP, hashed assets cached immutably, `index.html` never cached, `server_tokens off`.
+HSTS is deliberately **not** set here: enable it where TLS terminates. If you add an external image host, analytics or
+fonts, allow it explicitly in the CSP. The Vite dev server is not covered by the CSP (it needs inline scripts for hot reload).
 
 ### Running without the backend (mock mode)
 ```bash

@@ -14,7 +14,11 @@
   },
   "errors": {
     "generic": "Une erreur est survenue. Veuillez réessayer.",
-    "notFound": "Page introuvable."
+    "notFound": "Page introuvable.",
+    "boundaryTitle": "Une erreur est survenue",
+    "boundaryBody": "Une erreur inattendue s'est produite. Vous pouvez réessayer ou recharger la page.",
+    "tryAgain": "Réessayer",
+    "reload": "Recharger la page"
   },
   "placeholder": {
     "soon": "Bientôt disponible."

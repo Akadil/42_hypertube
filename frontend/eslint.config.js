@@ -22,7 +22,9 @@ export default [
         { type: 'entities', pattern: 'src/entities/*', capture: ['slice'], partialMatch: false },
         { type: 'shared', pattern: 'src/shared', partialMatch: false },
         { type: 'mocks', pattern: 'src/mocks', partialMatch: false },
+        { type: 'test-utils', pattern: 'src/test', partialMatch: false },
       ],
+      'boundaries/files': [{ pattern: '**/*.test.{ts,tsx}', category: 'test' }],
     },
     rules: {
       'boundaries/dependencies': [
@@ -68,6 +70,21 @@ export default [
             {
               from: { element: { type: 'entities' } },
               allow: { to: { element: { type: 'shared', fileInternalPath: SEGMENT_API } } },
+            },
+            // Test files (and only they) may use the shared test helpers; helpers may use anything
+            {
+              from: { file: { categories: 'test' } },
+              allow: { to: { element: { type: 'test-utils', fileInternalPath: '*.{ts,tsx}' } } },
+            },
+            {
+              from: { element: { type: 'test-utils' } },
+              allow: {
+                to: [
+                  { element: { type: 'entities', fileInternalPath: PUBLIC_API } },
+                  { element: { type: 'shared', fileInternalPath: SEGMENT_API } },
+                  { element: { type: 'app', fileInternalPath: 'i18n.ts' } }, // real translations in tests
+                ],
+              },
             },
             // Dev-only mock server: talks to the API through shared, nothing else
             {
