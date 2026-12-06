@@ -42,6 +42,8 @@ fn app(pool: PgPool, mailer: Arc<CaptureMailer>) -> Router {
         config: Arc::new(Config::default()),
         mailer,
         rate_limiter: Arc::new(RateLimiter::new()),
+        sources: vec![],
+        metadata: None,
     })
 }
 

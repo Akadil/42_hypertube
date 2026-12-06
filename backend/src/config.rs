@@ -36,6 +36,9 @@ pub struct Config {
     pub github_client_id: Option<String>,
     pub github_client_secret: Option<String>,
     pub github_redirect_uri: String,
+    /// Movie metadata enrichment keys.
+    pub tmdb_api_key: Option<String>,
+    pub omdb_api_key: Option<String>,
     /// SMTP settings. When `smtp_host` is empty, emails are logged instead
     /// of sent, which is the local development default.
     pub smtp_host: Option<String>,
@@ -66,6 +69,8 @@ impl Default for Config {
             github_client_id: None,
             github_client_secret: None,
             github_redirect_uri: "http://localhost:3000/auth/oauth/github/callback".to_string(),
+            tmdb_api_key: None,
+            omdb_api_key: None,
             smtp_host: None,
             smtp_port: 587,
             smtp_user: None,
@@ -115,6 +120,8 @@ impl Config {
             github_client_secret: optional("GITHUB_CLIENT_SECRET"),
             github_redirect_uri: env::var("GITHUB_REDIRECT_URI")
                 .unwrap_or_else(|_| "http://localhost:3000/auth/oauth/github/callback".to_string()),
+            tmdb_api_key: optional("TMDB_API_KEY"),
+            omdb_api_key: optional("OMDB_API_KEY"),
             smtp_host: optional("SMTP_HOST"),
             smtp_port: parse("SMTP_PORT", "587")?,
             smtp_user: optional("SMTP_USER"),

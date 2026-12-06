@@ -31,6 +31,8 @@ fn app(pool: PgPool) -> Router {
         config: Arc::new(test_config()),
         mailer: Arc::new(LogMailer),
         rate_limiter: Arc::new(RateLimiter::new()),
+        sources: vec![],
+        metadata: None,
     })
 }
 

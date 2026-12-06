@@ -33,6 +33,8 @@ pub fn test_app_with_pool(pool: sqlx::PgPool) -> Router {
         config: Arc::new(Config::default()),
         mailer: Arc::new(LogMailer),
         rate_limiter: Arc::new(RateLimiter::new()),
+        sources: vec![],
+        metadata: None,
     })
 }
 

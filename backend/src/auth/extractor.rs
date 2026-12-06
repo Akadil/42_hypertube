@@ -34,6 +34,27 @@ pub struct AuthUser {
     pub jti: Uuid,
 }
 
+/// Optional authentication for public routes like the front page. No header
+/// means anonymous; a present but invalid header is rejected with 401.
+#[derive(Debug, Clone)]
+pub struct MaybeAuth(pub Option<Auth>);
+
+impl FromRequestParts<AppState> for MaybeAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if parts.headers.get(header::AUTHORIZATION).is_none() {
+            return Ok(MaybeAuth(None));
+        }
+        Auth::from_request_parts(parts, state)
+            .await
+            .map(|auth| MaybeAuth(Some(auth)))
+    }
+}
+
 /// Client IP when the server runs with connect info, for rate limiting.
 /// Never fails: tests run without connect info.
 #[derive(Debug, Clone, Copy)]

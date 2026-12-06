@@ -3,8 +3,10 @@ pub mod app;
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod movies;
 pub mod routes;
 pub mod state;
+pub mod streaming;
 pub mod users;
 
 mod server;

@@ -8,6 +8,10 @@ use crate::{
     app::build_app,
     auth::{mailer::mailer_from_config, rate_limit::RateLimiter},
     config::{Config, ConfigError},
+    movies::{
+        metadata::provider_from_config,
+        sources::{ArchiveOrg, LegitTorrents},
+    },
     state::AppState,
 };
 
@@ -43,10 +47,16 @@ pub async fn run() -> Result<(), StartupError> {
         pool,
         mailer: Arc::from(mailer_from_config(&config)),
         rate_limiter: Arc::new(RateLimiter::new()),
+        sources: vec![
+            Arc::new(ArchiveOrg::new()),
+            Arc::new(LegitTorrents::new()),
+        ],
+        metadata: provider_from_config(&config).map(Arc::from),
         config: Arc::new(config.clone()),
     };
-    // Storage layout: <storage_path>/movies for torrents, /pictures for avatars.
+    // Storage layout: <storage_path>/{movies,torrents,pictures}.
     tokio::fs::create_dir_all(format!("{}/movies", config.storage_path)).await?;
+    tokio::fs::create_dir_all(format!("{}/torrents", config.storage_path)).await?;
     tokio::fs::create_dir_all(format!("{}/pictures", config.storage_path)).await?;
     let app = build_app(state);
 
