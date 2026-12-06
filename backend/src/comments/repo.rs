@@ -61,14 +61,18 @@ pub async fn insert(
     .await
 }
 
-pub async fn update_content(pool: &PgPool, id: i64, content: &str) -> Result<Comment, sqlx::Error> {
+pub async fn update_content(
+    pool: &PgPool,
+    id: i64,
+    content: &str,
+) -> Result<Option<Comment>, sqlx::Error> {
     sqlx::query_as::<_, Comment>(
         "UPDATE comments SET content = $1, updated_at = now() WHERE id = $2
          RETURNING id, movie_id, user_id, content, created_at, updated_at",
     )
     .bind(content)
     .bind(id)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await
 }
 

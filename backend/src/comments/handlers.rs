@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::State,
     http::{header, HeaderValue, StatusCode},
     response::IntoResponse,
     Json,
@@ -10,29 +10,28 @@ use crate::{
         extractor::{Auth, AuthUser},
         validate,
     },
-    comments::{dto::*, repo},
-    error::{ApiError, ApiResult},
+    comments::{dto::*, model::CommentWithAuthor, repo},
+    error::{ApiError, ApiResult, FieldError},
+    extract::{ApiJson, ApiPath, ApiQuery},
     movies,
     state::AppState,
-    users::dto::{PageQuery, MAX_PAGE_LIMIT},
+    users::dto::PageQuery,
 };
 
-/// Comment text must not contain control characters.
+/// Comment text must not contain control characters and must leave visible
+/// text after HTML sanitization.
 fn validate_comment_text(comment: &str) -> Result<(), ApiError> {
     if !validate::no_control_chars(comment) {
-        return Err(ApiError::validation(vec![crate::error::FieldError {
+        return Err(ApiError::validation(vec![FieldError {
             field: "comment".to_string(),
             message: "must not contain control characters".to_string(),
         }]));
     }
-    Ok(())
-}
-
-fn check_page(query: &PageQuery) -> Result<(), ApiError> {
-    if query.limit == 0 || query.limit > MAX_PAGE_LIMIT {
-        return Err(ApiError::BadRequest(format!(
-            "limit must be between 1 and {MAX_PAGE_LIMIT}"
-        )));
+    if comment.trim().is_empty() || validate::sanitize_plain_text(comment).trim().is_empty() {
+        return Err(ApiError::validation(vec![FieldError {
+            field: "comment".to_string(),
+            message: "comment must not be empty".to_string(),
+        }]));
     }
     Ok(())
 }
@@ -41,9 +40,9 @@ fn check_page(query: &PageQuery) -> Result<(), ApiError> {
 pub async fn list_comments(
     State(state): State<AppState>,
     _auth: Auth,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<Vec<CommentResponse>>> {
-    check_page(&query)?;
+    query.validate()?;
     let rows = repo::list_latest(&state.pool, query.limit as i64, query.offset()).await?;
     Ok(Json(rows.into_iter().map(CommentResponse::from).collect()))
 }
@@ -52,11 +51,13 @@ pub async fn list_comments(
 pub async fn list_movie_comments(
     State(state): State<AppState>,
     _auth: Auth,
-    Path(movie_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    ApiPath(movie_id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<Vec<CommentResponse>>> {
-    check_page(&query)?;
-    if movies::repo::by_id(&state.pool, &movie_id).await?.is_none() {
+    query.validate()?;
+    if !validate::no_control_chars(&movie_id)
+        || movies::repo::by_id(&state.pool, &movie_id).await?.is_none()
+    {
         return Err(ApiError::NotFound("movie not found".to_string()));
     }
     let rows =
@@ -68,7 +69,7 @@ pub async fn list_movie_comments(
 pub async fn get_comment(
     State(state): State<AppState>,
     _auth: Auth,
-    Path(id): Path<i64>,
+    ApiPath(id): ApiPath<i64>,
 ) -> ApiResult<Json<CommentResponse>> {
     let row = repo::by_id(&state.pool, id)
         .await?
@@ -80,36 +81,44 @@ pub async fn get_comment(
 pub async fn create_comment(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(body): Json<CommentCreateWithMovie>,
+    ApiJson(body): ApiJson<CommentCreateWithMovie>,
 ) -> ApiResult<impl IntoResponse> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
     validate_comment_text(&body.comment)?;
-    if movies::repo::by_id(&state.pool, &body.movie_id)
-        .await?
-        .is_none()
-    {
-        return Err(ApiError::NotFound("movie not found".to_string()));
+    if !validate::no_control_chars(&body.movie_id) {
+        return Err(ApiError::validation(vec![FieldError {
+            field: "movie_id".to_string(),
+            message: "must not contain control characters".to_string(),
+        }]));
     }
-    let comment = repo::insert(&state.pool, &body.movie_id, auth.id, &body.comment).await?;
-    let row = repo::by_id(&state.pool, comment.id)
-        .await?
-        .ok_or(ApiError::Internal)?;
-    created_response(row)
+    insert_movie_comment(&state, auth.id, &body.movie_id, &body.comment).await
 }
 
 /// POST /movies/{movie_id}/comments with {comment} in the body.
 pub async fn create_movie_comment(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path(movie_id): Path<String>,
-    Json(body): Json<CommentCreate>,
+    ApiPath(movie_id): ApiPath<String>,
+    ApiJson(body): ApiJson<CommentCreate>,
 ) -> ApiResult<impl IntoResponse> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
     validate_comment_text(&body.comment)?;
-    if movies::repo::by_id(&state.pool, &movie_id).await?.is_none() {
+    if !validate::no_control_chars(&movie_id) {
         return Err(ApiError::NotFound("movie not found".to_string()));
     }
-    let comment = repo::insert(&state.pool, &movie_id, auth.id, &body.comment).await?;
+    insert_movie_comment(&state, auth.id, &movie_id, &body.comment).await
+}
+
+async fn insert_movie_comment(
+    state: &AppState,
+    user_id: i64,
+    movie_id: &str,
+    content: &str,
+) -> ApiResult<CreatedResponse> {
+    if movies::repo::by_id(&state.pool, movie_id).await?.is_none() {
+        return Err(ApiError::NotFound("movie not found".to_string()));
+    }
+    let comment = repo::insert(&state.pool, movie_id, user_id, content).await?;
     let row = repo::by_id(&state.pool, comment.id)
         .await?
         .ok_or(ApiError::Internal)?;
@@ -124,7 +133,7 @@ type CreatedResponse = (
 );
 
 /// Builds the 201 response with a Location header pointing at the comment.
-fn created_response(row: crate::comments::model::CommentWithAuthor) -> ApiResult<CreatedResponse> {
+fn created_response(row: CommentWithAuthor) -> ApiResult<CreatedResponse> {
     let location = HeaderValue::from_str(&format!("/comments/{}", row.comment.id))
         .map_err(|_| ApiError::Internal)?;
     Ok((
@@ -138,8 +147,8 @@ fn created_response(row: crate::comments::model::CommentWithAuthor) -> ApiResult
 pub async fn update_comment(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
-    Json(body): Json<CommentUpdate>,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(body): ApiJson<CommentUpdate>,
 ) -> ApiResult<Json<CommentResponse>> {
     validate::field_errors(&body).map_err(ApiError::validation)?;
     validate_comment_text(&body.comment)?;
@@ -149,10 +158,15 @@ pub async fn update_comment(
     if row.comment.user_id != auth.id {
         return Err(ApiError::Forbidden);
     }
-    repo::update_content(&state.pool, id, &body.comment).await?;
+    if repo::update_content(&state.pool, id, &body.comment)
+        .await?
+        .is_none()
+    {
+        return Err(ApiError::NotFound("comment not found".to_string()));
+    }
     let row = repo::by_id(&state.pool, id)
         .await?
-        .ok_or(ApiError::Internal)?;
+        .ok_or_else(|| ApiError::NotFound("comment not found".to_string()))?;
     Ok(Json(row.into()))
 }
 
@@ -160,7 +174,7 @@ pub async fn update_comment(
 pub async fn delete_comment(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    ApiPath(id): ApiPath<i64>,
 ) -> ApiResult<StatusCode> {
     let row = repo::by_id(&state.pool, id)
         .await?

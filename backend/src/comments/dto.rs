@@ -2,10 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::comments::model::CommentWithAuthor;
+use crate::{auth::validate, comments::model::CommentWithAuthor};
 
 /// Comment as returned by the API, matching the `Comment` schema.
-/// The content is HTML escaped on the way out (XSS protection).
+/// All HTML tags are stripped on the way out (XSS protection).
 #[derive(Debug, Serialize)]
 pub struct CommentResponse {
     pub id: i64,
@@ -19,7 +19,7 @@ impl From<CommentWithAuthor> for CommentResponse {
     fn from(row: CommentWithAuthor) -> Self {
         Self {
             id: row.comment.id,
-            comment: ammonia::clean(&row.comment.content),
+            comment: validate::sanitize_plain_text(&row.comment.content),
             username: row.username,
             movie_id: row.comment.movie_id,
             date: row.comment.created_at,

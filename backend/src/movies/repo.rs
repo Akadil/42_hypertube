@@ -25,7 +25,10 @@ pub async fn upsert(pool: &PgPool, movie: &Movie) -> Result<(), sqlx::Error> {
              length_min = COALESCE(movies.length_min, EXCLUDED.length_min),
              summary = COALESCE(movies.summary, EXCLUDED.summary),
              genres = CASE WHEN movies.genres = '{}' THEN EXCLUDED.genres ELSE movies.genres END,
-             cast_members = CASE WHEN movies.cast_members = '[]' THEN EXCLUDED.cast_members ELSE movies.cast_members END,
+             cast_members = CASE
+                 WHEN movies.cast_members IN ('[]'::jsonb, 'null'::jsonb) THEN EXCLUDED.cast_members
+                 ELSE movies.cast_members
+             END,
              updated_at = now()",
     )
     .bind(&movie.id)
@@ -95,15 +98,21 @@ pub async fn search(
     qb.push_bind(user_id);
     qb.push(" WHERE true");
 
-    if let Some(text) = &query.query {
-        if !text.is_empty() {
-            qb.push(" AND m.name ILIKE ").push_bind(format!("%{text}%"));
-        }
+    if let Some(text) = query.trimmed_query() {
+        let pattern = format!("%{}%", escape_like(text));
+        qb.push(" AND m.name ILIKE ")
+            .push_bind(pattern)
+            .push(" ESCAPE '\\'");
     }
-    if let Some(genre) = &query.genre {
-        qb.push(" AND ")
-            .push_bind(genre.clone())
-            .push(" = ANY(m.genres)");
+    if let Some(genre) = query
+        .genre
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+    {
+        qb.push(" AND EXISTS (SELECT 1 FROM unnest(m.genres) AS g WHERE lower(g) = lower(")
+            .push_bind(genre.to_string())
+            .push("))");
     }
     if let Some(from) = query.year_from {
         qb.push(" AND m.year >= ").push_bind(from);
@@ -174,4 +183,27 @@ pub async fn watched_by(pool: &PgPool, user_id: i64, movie_id: &str) -> Result<b
             .fetch_optional(pool)
             .await?;
     Ok(row.map(|(exists,)| exists).unwrap_or(false))
+}
+
+/// Escapes SQL LIKE wildcards so literal `%`, `_` and `\` in a search query
+/// match themselves rather than acting as pattern operators.
+fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_like_metacharacters() {
+        assert_eq!(escape_like("100%_a\\b"), "100\\%\\_a\\\\b");
+    }
 }

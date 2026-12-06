@@ -221,6 +221,27 @@ async fn search_requires_auth_and_sorts_by_name(pool: PgPool) {
     // Bad sort value -> 400.
     let res = call(&app, get("/movies?sort=bogus", Some(&token))).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // order without auth -> 401.
+    let res = call(&app, get("/movies?order=asc", None)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // SQL LIKE wildcard `%` in query must not match unrelated titles.
+    let res = call(&app, get("/movies?query=%25", Some(&token))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["items"].as_array().unwrap().len(), 0);
+
+    // Out-of-range filters and page=0 -> 400 JSON.
+    for uri in [
+        "/movies?page=0",
+        "/movies?year_from=1800",
+        "/movies?rating_min=NaN",
+        "/movies?rating_max=11",
+    ] {
+        let res = call(&app, get(uri, Some(&token))).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "uri: {uri}");
+        assert_eq!(body_json(res).await["code"], "bad_request");
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -239,10 +260,17 @@ async fn pagination_and_filters(pool: PgPool) {
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(page["has_more"], false);
 
-    // Genre filter from enrichment.
+    // Genre filter from enrichment (case-insensitive).
     let res = call(
         &app,
         get("/movies?query=test&genre=Animation", Some(&token)),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["items"].as_array().unwrap().len(), 2);
+    let res = call(
+        &app,
+        get("/movies?query=test&genre=animation", Some(&token)),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -267,6 +295,11 @@ async fn movie_detail_and_watched_state(pool: PgPool) {
     call(&app, get("/movies", Some(&token))).await;
 
     let id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    // Movie details require authentication per openapi.yaml and the subject.
+    let res = call(&app, get(&format!("/movies/{id}"), None)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
     let res = call(&app, get(&format!("/movies/{id}"), Some(&token))).await;
     assert_eq!(res.status(), StatusCode::OK);
     let movie = body_json(res).await;

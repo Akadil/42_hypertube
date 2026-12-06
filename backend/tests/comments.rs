@@ -136,21 +136,49 @@ async fn comment_crud_and_ownership(pool: PgPool) {
     assert_eq!(created["movie_id"], MOVIE_ID);
     assert!(created["date"].is_string());
 
-    // XSS payload is escaped on output.
+    // XSS and HTML tag injection are stripped on output.
     let res = call(
         &app,
         json_req(
             "POST",
             "/comments",
             Some(&token_a),
-            serde_json::json!({"comment": "<script>alert(1)</script>hi", "movie_id": MOVIE_ID}),
+            serde_json::json!({"comment": "<script>alert(1)</script><img src=x onerror=alert(1)><b>hi</b>", "movie_id": MOVIE_ID}),
         ),
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
     let xss = body_json(res).await;
-    assert!(!xss["comment"].as_str().unwrap().contains("<script>"));
-    assert!(xss["comment"].as_str().unwrap().contains("hi"));
+    assert_eq!(xss["comment"], "hi");
+
+    // Whitespace-only or pure-script comments are rejected with 422.
+    for empty_like in ["   ", "<script>alert(1)</script>"] {
+        let res = call(
+            &app,
+            json_req(
+                "POST",
+                &format!("/movies/{MOVIE_ID}/comments"),
+                Some(&token_a),
+                serde_json::json!({"comment": empty_like}),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // page=0 -> 400 JSON.
+    let res = call(
+        &app,
+        json_req(
+            "GET",
+            "/comments?page=0",
+            Some(&token_b),
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["code"], "bad_request");
 
     // List latest.
     let res = call(

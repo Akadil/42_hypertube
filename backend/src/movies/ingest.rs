@@ -2,6 +2,8 @@
 //! torrent identity (infohash), downloads and caches the .torrent file
 //! when the source gave a URL, and enriches via the metadata provider.
 
+use std::{path::PathBuf, time::Duration};
+
 use crate::{
     error::ApiError,
     movies::{model::Movie, repo, sources::RawMovie},
@@ -11,6 +13,7 @@ use crate::{
 
 /// Maximum size of a downloaded .torrent file.
 const MAX_TORRENT_FILE_BYTES: usize = 5 * 1024 * 1024;
+const TORRENT_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Ingests one raw result. Returns the movie id, or None when the torrent
 /// could not be resolved. Already known movies are returned without
@@ -44,8 +47,8 @@ pub async fn ingest(state: &AppState, raw: &RawMovie) -> Result<Option<String>, 
             .unwrap_or_default(),
         cast: metadata
             .as_ref()
-            .map(|m| serde_json::to_value(&m.cast).unwrap_or_default())
-            .unwrap_or_default(),
+            .and_then(|m| serde_json::to_value(&m.cast).ok())
+            .unwrap_or_else(|| serde_json::json!([])),
         torrent_url: raw.torrent_url.clone(),
         source: raw.source.to_string(),
         size_bytes: raw.size_bytes,
@@ -76,12 +79,12 @@ async fn resolve_identity(state: &AppState, raw: &RawMovie) -> Result<Option<Str
     })?;
     let hex = meta.info_hash_hex();
     // Cache the metainfo file for the download engine.
-    let dir = format!("{}/torrents", state.config.storage_path);
+    let dir = PathBuf::from(&state.config.storage_path).join("torrents");
     tokio::fs::create_dir_all(&dir).await.map_err(|err| {
         tracing::error!(error = %err, "could not create torrents dir");
         ApiError::Internal
     })?;
-    tokio::fs::write(format!("{dir}/{hex}.torrent"), &bytes)
+    tokio::fs::write(dir.join(format!("{hex}.torrent")), &bytes)
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "could not cache torrent file");
@@ -91,21 +94,36 @@ async fn resolve_identity(state: &AppState, raw: &RawMovie) -> Result<Option<Str
 }
 
 async fn download_torrent_file(url: &str) -> Result<Vec<u8>, ApiError> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(TORRENT_HTTP_TIMEOUT)
+        .build()
+        .map_err(|err| {
+            tracing::error!(error = %err, "could not build torrent http client");
+            ApiError::Internal
+        })?;
     let resp = client.get(url).send().await.map_err(|err| {
         tracing::warn!(error = %err, url, "torrent download failed");
         ApiError::BadRequest("could not download torrent file".to_string())
     })?;
-    let resp = resp.error_for_status().map_err(|err| {
+    let mut resp = resp.error_for_status().map_err(|err| {
         tracing::warn!(error = %err, url, "torrent download failed");
         ApiError::BadRequest("could not download torrent file".to_string())
     })?;
-    let bytes = resp.bytes().await.map_err(|err| {
-        tracing::warn!(error = %err, url, "torrent read failed");
-        ApiError::BadRequest("could not read torrent file".to_string())
-    })?;
-    if bytes.len() > MAX_TORRENT_FILE_BYTES {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_TORRENT_FILE_BYTES as u64)
+    {
         return Err(ApiError::PayloadTooLarge);
     }
-    Ok(bytes.to_vec())
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|err| {
+        tracing::warn!(error = %err, url, "torrent read failed");
+        ApiError::BadRequest("could not read torrent file".to_string())
+    })? {
+        if bytes.len() + chunk.len() > MAX_TORRENT_FILE_BYTES {
+            return Err(ApiError::PayloadTooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }

@@ -119,7 +119,7 @@ impl Sort {
     /// Whitelisted SQL fragment, safe to interpolate into ORDER BY.
     pub fn sql(&self) -> &'static str {
         match self {
-            Sort::Name => "m.name",
+            Sort::Name => "lower(m.name)",
             Sort::Popularity => "m.popularity",
             Sort::Rating => "m.rating",
             Sort::Year => "m.year",
@@ -178,17 +178,27 @@ fn default_limit() -> u32 {
 
 pub const MAX_QUERY_LEN: usize = 200;
 pub const MAX_LIMIT: u32 = 100;
+pub const MIN_YEAR: i32 = 1888;
 
 impl MovieQuery {
     pub fn offset(&self) -> i64 {
         (self.page.max(1) - 1) as i64 * self.limit as i64
     }
 
-    /// True when any search only parameter is present. Those require auth.
+    /// Trimmed search query, or `None` when empty or blank.
+    pub fn trimmed_query(&self) -> Option<&str> {
+        self.query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+    }
+
+    /// True when any search, sort or filter parameter is present. Those require auth.
     pub fn is_search(&self) -> bool {
-        self.query.as_deref().is_some_and(|q| !q.is_empty())
+        self.trimmed_query().is_some()
             || self.sort.is_some()
-            || self.genre.is_some()
+            || self.order.is_some()
+            || self.genre.as_deref().is_some_and(|g| !g.trim().is_empty())
             || self.year_from.is_some()
             || self.year_to.is_some()
             || self.rating_min.is_some()
