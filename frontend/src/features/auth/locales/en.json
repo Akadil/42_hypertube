@@ -1,0 +1,26 @@
+{
+  "auth": {
+    "loginTitle": "Log in",
+    "registerTitle": "Create an account",
+    "forgotTitle": "Forgot your password?",
+    "forgotHelp": "Enter your email and we will send you a reset link.",
+    "forgotSent": "If this email exists, a reset link has been sent.",
+    "resetTitle": "Choose a new password",
+    "resetDone": "Password updated. You can now log in.",
+    "username": "Username",
+    "email": "Email",
+    "firstName": "First name",
+    "lastName": "Last name",
+    "password": "Password",
+    "newPassword": "New password",
+    "forgotLink": "Forgot password?",
+    "noAccount": "No account yet?",
+    "haveAccount": "Already registered?",
+    "sendLink": "Send reset link",
+    "continueWith": "Continue with {{provider}}",
+    "oauthFailed": "Sign-in with the provider failed. Please try again.",
+    "invalidCredentials": "Invalid username or password.",
+    "tooManyAttempts": "Too many attempts. Please wait a moment and try again.",
+    "logout": "Log out"
+  }
+}

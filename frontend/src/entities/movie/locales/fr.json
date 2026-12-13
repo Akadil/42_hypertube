@@ -1,0 +1,12 @@
+{
+  "movie": {
+    "empty": "Aucun film trouvé.",
+    "error": "Impossible de charger les films.",
+    "retry": "Réessayer",
+    "watched": "Vu",
+    "unwatched": "Pas encore vu",
+    "noCover": "Pas de jaquette",
+    "loadingMore": "Chargement…",
+    "end": "Vous êtes arrivé à la fin."
+  }
+}

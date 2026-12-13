@@ -1,0 +1,22 @@
+{
+  "movieSearch": {
+    "search": "Search movies…",
+    "sort": "Sort by",
+    "order": "Order",
+    "asc": "Ascending",
+    "desc": "Descending",
+    "genre": "Genre",
+    "allGenres": "All genres",
+    "yearFrom": "Year from",
+    "yearTo": "Year to",
+    "ratingMin": "Min rating",
+    "reset": "Reset filters",
+    "sortOptions": {
+      "name": "Name",
+      "popularity": "Popularity",
+      "rating": "Rating",
+      "year": "Year",
+      "genre": "Genre"
+    }
+  }
+}

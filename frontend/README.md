@@ -43,23 +43,16 @@ Client side of Hypertube: a responsive web app to register, browse/search legall
 - [ ] Escape / sanitize all user-generated content (XSS)
 - [ ] Validate every form and every file upload (type, size)
 - [ ] Protected routes redirect unauthenticated users to login
-- [ ] Tokens stored/handled safely; logout clears them
+- [x] No credential in JS-readable storage (HttpOnly session cookie + CSRF token)
+- [x] Logout destroys the session server-side and clears client state/cache
+- [x] Content-Security-Policy + security headers in [security-headers.conf](security-headers.conf) (no inline scripts, same-origin only)
+- [x] Error boundary: a render crash shows a recovery screen, not a blank page
 - [ ] No credentials or API keys committed
 
-## Suggested layout
-```
-frontend/
-├── README.md
-├── .env.example
-├── public/
-└── src/
-    ├── components/     # Header, Footer, Thumbnail, Player, CommentList, forms…
-    ├── pages/          # Login, Register, Reset, Library, Movie, Profile, UserProfile
-    ├── services/       # API client (auth, users, movies, comments)
-    ├── i18n/           # translations (default: en)
-    ├── hooks/ or store/
-    └── styles/         # responsive styles (mobile-first)
-```
+## Architecture
+
+Feature-Sliced Design: `app → pages → features → entities → shared`, enforced by `npm run lint:arch`.
+See [docs/architecture.md](docs/architecture.md) for the structure, the import rules and how to add a feature.
 
 ## Backend contract
 The frontend consumes the backend REST API (see [../backend/README.md](../backend/README.md)): `/oauth/token`, `/users`, `/users/:id`, `/movies`, `/movies/:id`, `/comments`, `/comments/:id`, `/movies/:id/comments`, plus the auth, search and streaming endpoints.
@@ -73,3 +66,31 @@ The frontend consumes the backend REST API (see [../backend/README.md](../backen
 - [ ] Infinite scroll pagination
 - [ ] Video page: player, details, subtitles, comments
 - [ ] Works on latest Firefox & Chrome, clean console
+
+## Getting started
+
+Stack: React 19 + Vite + TypeScript + Tailwind CSS 4, react-router, react-i18next, TanStack Query.
+
+```bash
+cp .env.example .env     # git-ignored
+npm install
+npm run dev              # http://localhost:5173, /api is proxied to VITE_API_PROXY_TARGET
+npm run gen:api          # regenerate src/shared/api/schema.d.ts from ../openapi.yaml
+npm run lint             # oxlint (code) + eslint-plugin-boundaries (architecture)
+npm test                # Vitest (unit + component tests), `npm run test:watch` while developing
+npm run build
+npm run check            # lint + test + build: run before every push / in CI
+docker build -t hypertube-frontend .   # nginx image (SPA + /api proxy)
+```
+
+## More documentation
+
+| | |
+|---|---|
+| [docs/auth.md](docs/auth.md) | HttpOnly cookie session + CSRF; the browser never handles a credential |
+| [docs/backend-expectations.md](docs/backend-expectations.md) | What the frontend assumes the backend does |
+| [docs/testing.md](docs/testing.md) | Test conventions and helpers |
+| [docs/mock-mode.md](docs/mock-mode.md) | Run without a backend (`npm run dev:mock`, log in `demo` / `Password1`) |
+| [docs/deployment.md](docs/deployment.md) | Docker, nginx, CSP and security headers |
+| [docs/roadmap.md](docs/roadmap.md) | Status, next steps, open decisions |
+| [AGENT.md](AGENT.md) | Entry point for AI coding agents (+ [.agent/](.agent/)) |

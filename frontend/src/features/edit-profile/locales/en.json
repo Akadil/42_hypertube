@@ -1,0 +1,18 @@
+{
+  "editProfile": {
+    "title": "My profile",
+    "info": "Information",
+    "save": "Save changes",
+    "saved": "Profile updated.",
+    "newPassword": "New password (leave empty to keep)",
+    "language": "Preferred language",
+    "picture": "Profile picture",
+    "choosePicture": "Choose a picture",
+    "removePicture": "Remove picture",
+    "pictureHelp": "PNG, JPEG or WebP, max 2 MB.",
+    "pictureType": "Only PNG, JPEG or WebP images are allowed.",
+    "pictureSize": "The image must be 2 MB or smaller.",
+    "pictureFailed": "Could not upload the picture.",
+    "private": "Your email is only visible to you."
+  }
+}
